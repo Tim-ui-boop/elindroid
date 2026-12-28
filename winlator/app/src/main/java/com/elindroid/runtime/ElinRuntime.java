@@ -25,7 +25,7 @@ public final class ElinRuntime {
     public static final String INFO_ASSET = "elindroid/runtime-info.txt";
     private static final String MARKER = ".elindroid/installed";
     private static final String PREFIX_MARKER = ".elindroid/prefix";
-    private static final String PREFIX_VERSION = "2";
+    private static final String PREFIX_VERSION = "3";
     public static final String GAME_EXE = "Elin.exe";
 
     public interface Progress {
@@ -118,6 +118,16 @@ public final class ElinRuntime {
         }
         else if (!root.mkdirs()) throw new IOException("cannot create " + root);
 
+        // If the previous runtime left an incomplete or stale prefix behind, drop it so the
+        // pre-baked prefix inside runtime.txz unpacks cleanly in one pass.
+        File oldPrefix = prefixDir(context);
+        if (oldPrefix.isDirectory()) {
+            String marker = readText(new File(root, PREFIX_MARKER));
+            if (marker == null || !marker.startsWith(PREFIX_VERSION + "/")) {
+                FileUtils.delete(oldPrefix);
+            }
+        }
+
         long total = 1;
         try {
             total = Math.max(1, Long.parseLong(info(context, "bytes")));
@@ -175,41 +185,32 @@ public final class ElinRuntime {
             && new File(prefixDir(context), "system.reg").isFile();
     }
 
-    /** Creates or refreshes the Wine prefix using Proton's prefixPack when available, else wineboot -i. */
+    /** Configures the pre-baked Wine prefix (or falls back to wineboot -i if missing). */
     public static void setupPrefix(Context context, Progress progress) throws IOException {
         File root = rootDir(context);
         File prefix = prefixDir(context);
         if (!isPrefixValid(prefix)) {
             FileUtils.delete(prefix);
             prefix.mkdirs();
-            File prefixPack = new File(root, "opt/elindroid/prefixPack.txz");
-            boolean unpacked = false;
-            if (prefixPack.isFile()) {
-                progress.update("Unpacking Proton prefix…");
-                unpacked = TarCompressorUtils.extract(TarCompressorUtils.Type.XZ, prefixPack, prefix);
-            }
-            if (!unpacked || !new File(prefix, "system.reg").isFile()) {
-                FileUtils.delete(prefix);
-                prefix.mkdirs();
-                progress.update("Initialising Proton (wineboot)…");
-                EnvVars env = guestEnv(context);
-                env.put("WINEDLLOVERRIDES", "mscoree,mshtml=d");
-                env.remove("DISPLAY");
-                new File(root, "tmp/shm").mkdirs();
-                new File(root, "usr/tmp").mkdirs();
-                File log = logFile(context, "wineboot.log");
-                String wine = root + "/opt/wine/bin/wine";
-                String wineserver = root + "/opt/wine/bin/wineserver";
-                int status = run(env, root, log, 600, wine, "wineboot", "-i");
-                run(env, root, null, 60, wineserver, "-w");
-                if (status != 0 || !new File(prefix, "system.reg").isFile()) {
-                    throw new IOException("wineboot failed (status " + status + "), see Download/ElinDroid/logs/wineboot.log");
-                }
+            progress.update("Initialising Proton (wineboot)…");
+            EnvVars env = guestEnv(context);
+            env.put("WINEDLLOVERRIDES", "mscoree,mshtml=d");
+            env.remove("DISPLAY");
+            new File(root, "tmp/shm").mkdirs();
+            new File(root, "usr/tmp").mkdirs();
+            File log = logFile(context, "wineboot.log");
+            String wine = root + "/opt/wine/bin/wine";
+            String wineserver = root + "/opt/wine/bin/wineserver";
+            int status = run(env, root, log, 300, wine, "wineboot", "-i");
+            run(env, root, null, 60, wineserver, "-w");
+            if (status != 0 || !new File(prefix, "system.reg").isFile()) {
+                throw new IOException("wineboot failed (status " + status + "), see Download/ElinDroid/logs/wineboot.log");
             }
         }
+        // Pre-seed DOS device symlinks and drive configuration right after unpack.
+        // Only fall back to wineboot -i if the pre-baked prefix is somehow missing.
         progress.update("Configuring Proton, FEXCore & DXVK…");
         configurePrefix(context);
-        // Pre-warm FEXCore/DXVK DLLs if the user upgraded an existing prefix.
         File marker = new File(root, PREFIX_MARKER);
         marker.getParentFile().mkdirs();
         FileUtils.writeString(marker, PREFIX_VERSION + "/" + bundledVersion(context) + "\n");
@@ -262,21 +263,27 @@ public final class ElinRuntime {
 
         refreshDrives(context);
 
-        // FEXCore arm64ec emulator DLLs.
-        File fexDir = new File(root, "opt/elindroid/fex");
-        for (String dll : new String[]{"libarm64ecfex.dll", "libwow64fex.dll"}) {
-            File f = new File(fexDir, dll);
-            if (!f.isFile()) throw new IOException("runtime is missing " + dll);
-            copyFile(f, new File(sys32, dll));
+        // Ensure symlinks/directories exist for Wine; pre-check wine.inf timestamp is disabled.
+        File prebakedFex = new File(sys32, "libarm64ecfex.dll");
+        if (!prebakedFex.isFile()) {
+            // FEXCore arm64ec emulator DLLs.
+            File fexDir = new File(root, "opt/elindroid/fex");
+            for (String dll : new String[]{"libarm64ecfex.dll", "libwow64fex.dll"}) {
+                File f = new File(fexDir, dll);
+                if (!f.isFile()) throw new IOException("runtime is missing " + dll);
+                copyFile(f, new File(sys32, dll));
+            }
         }
 
-        // DXVK arm64ec: 64-bit for Elin, 32-bit for helpers.
+        // DXVK arm64ec: 64-bit for Elin, 32-bit for helpers (skip copying if already pre-baked and same size).
         File dxvk = new File(root, "opt/elindroid/dxvk");
         for (String dll : new String[]{"d3d11", "dxgi", "d3d10core", "d3d9", "d3d8"}) {
             File f = new File(dxvk, "system32/" + dll + ".dll");
-            if (f.isFile()) copyFile(f, new File(sys32, dll + ".dll"));
+            File dst = new File(sys32, dll + ".dll");
+            if (f.isFile() && (!dst.isFile() || dst.length() != f.length())) copyFile(f, dst);
             File f32 = new File(dxvk, "syswow64/" + dll + ".dll");
-            if (f32.isFile()) copyFile(f32, new File(syswow64, dll + ".dll"));
+            File dst32 = new File(syswow64, dll + ".dll");
+            if (f32.isFile() && (!dst32.isFile() || dst32.length() != f32.length())) copyFile(f32, dst32);
         }
 
         FileUtils.writeString(new File(prefix, ".update-timestamp"), "disable\n");
@@ -315,7 +322,7 @@ public final class ElinRuntime {
         }
 
         // Note: Wine 11 reads the ARM64EC/WoW64 emulator DLL name from HODLL /
-        // Software\Microsoft\Wow64\amd64|x86 (standard Windows ARM64EC contract).
+        // Software\Microsoft\Wow64\amd64|x86 (already baked in prefixPack; ensure it stays set).
         File systemReg = new File(prefix, "system.reg");
         if (systemReg.isFile()) {
             try (WineRegistryEditor sys = new WineRegistryEditor(systemReg)) {

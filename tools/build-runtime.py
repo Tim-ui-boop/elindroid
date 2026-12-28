@@ -332,12 +332,48 @@ def main():
                 lambda p: None if any(r.search(p) for r in PROTON_EXCLUDE) else "opt/wine/" + p)
     print("proton-wine 11.0-3 arm64ec: %d entries" % n)
 
-    # Keep Proton's bundled prefixPack.txz so first launch can unpack instead of slow wineboot -i.
-    prefix_pack_dst = os.path.join(root, "opt/elindroid/prefixPack.txz")
-    has_prefix_pack = extract_single(inputs["proton"], "prefixPack.txz", prefix_pack_dst)
-    print("prefixPack.txz: %s (%d bytes)" % (has_prefix_pack, os.path.getsize(prefix_pack_dst) if has_prefix_pack else 0))
+    # Unpack Proton's bundled prefixPack directly into home/xuser/.wine/ (stripping .wine/
+    # and macOS ._ entries) so the app ships a ready-to-use prefix with ZERO second unpack step!
+    prefix_stage = os.path.join(root, "home/xuser/.wine")
+    has_prefix_pack = False
+    tmp_pp = os.path.join(args.work, "raw-prefixPack.txz")
+    if extract_single(inputs["proton"], "prefixPack.txz", tmp_pp):
+        shutil.rmtree(prefix_stage, ignore_errors=True)
+        os.makedirs(prefix_stage, exist_ok=True)
+        def pp_select(p):
+            if p == ".wine":
+                return None
+            if p.startswith(".wine/"):
+                p = p[len(".wine/"):]
+            if not p or os.path.basename(p).startswith("._"):
+                return None
+            if p.startswith("dosdevices/"):
+                return None
+            return p
+        pp_count = extract(tmp_pp, prefix_stage, pp_select)
+        os.makedirs(os.path.join(prefix_stage, "dosdevices"), exist_ok=True)
+        os.remove(tmp_pp)
+        # Ensure prefix system.reg points font paths at this runtime instead of com.termux.
+        sys_reg = os.path.join(prefix_stage, "system.reg")
+        if os.path.isfile(sys_reg):
+            reg_txt = open(sys_reg, "r", encoding="utf-8", errors="replace").read()
+            reg_txt = reg_txt.replace(
+                "Z:\\\\data\\\\data\\\\com.termux\\\\files\\\\home\\\\proton-10-arm64ec\\\\share\\\\wine\\\\fonts\\\\",
+                "Z:\\\\opt\\\\wine\\\\share\\\\wine\\\\fonts\\\\",
+            )
+            with open(sys_reg, "w", encoding="utf-8") as rf:
+                rf.write(reg_txt)
+        # Pre-install FEXCore and DXVK DLLs right into the prefix during CI build.
+        win_sys32 = os.path.join(prefix_stage, "drive_c/windows/system32")
+        win_wow64 = os.path.join(prefix_stage, "drive_c/windows/syswow64")
+        os.makedirs(win_sys32, exist_ok=True)
+        os.makedirs(win_wow64, exist_ok=True)
+        has_prefix_pack = os.path.isfile(sys_reg)
+        print("prefix baked into home/xuser/.wine: %d entries (system.reg=%s)" % (pp_count, has_prefix_pack))
+    else:
+        print("prefixPack.txz: missing from Proton WCP")
 
-    # 4. FEXCore arm64ec DLLs: copy to opt/elindroid/fex/ AND into Proton's aarch64-windows/.
+    # 4. FEXCore arm64ec DLLs: copy to opt/elindroid/fex/, Proton's aarch64-windows/, AND prefix system32/.
     fex_keep = {
         "wine/aarch64-windows/libarm64ecfex.dll",
         "wine/aarch64-windows/libwow64fex.dll",
@@ -352,6 +388,8 @@ def main():
         if not os.path.isfile(src):
             sys.exit("FEXCore archive missing " + dll)
         shutil.copyfile(src, os.path.join(wine_a64, dll))
+        if has_prefix_pack:
+            shutil.copyfile(src, os.path.join(prefix_stage, "drive_c/windows/system32", dll))
 
     # 5. DXVK arm64ec DLLs (64-bit system32 + 32-bit syswow64).
     dxvk_keep = {
@@ -363,6 +401,18 @@ def main():
     n = extract(inputs["dxvk"], root,
                 lambda p: "opt/elindroid/dxvk/" + p if p in dxvk_keep else None)
     print("DXVK arm64ec: %d files" % n)
+    if has_prefix_pack:
+        for rel in dxvk_keep:
+            src = os.path.join(root, "opt/elindroid/dxvk", rel)
+            if os.path.isfile(src):
+                dst = os.path.join(prefix_stage, "drive_c/windows", rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copyfile(src, dst)
+
+    # Check prefixPack fallback & ensure runtime also keeps a copy of .update-timestamp disabled.
+    if has_prefix_pack:
+        with open(os.path.join(prefix_stage, ".update-timestamp"), "w") as uf:
+            uf.write("disable\n")
 
     # Sanity checks so CI catches broken layouts immediately.
     required = [
@@ -379,6 +429,9 @@ def main():
         "opt/elindroid/fex/libwow64fex.dll",
         "opt/elindroid/dxvk/system32/d3d11.dll",
         "opt/elindroid/dxvk/system32/dxgi.dll",
+        "home/xuser/.wine/system.reg",
+        "home/xuser/.wine/drive_c/windows/system32/libarm64ecfex.dll",
+        "home/xuser/.wine/drive_c/windows/system32/d3d11.dll",
     ]
     missing = [r for r in required if not os.path.lexists(os.path.join(root, r))]
     if missing:

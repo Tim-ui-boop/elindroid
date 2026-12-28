@@ -158,7 +158,10 @@ public abstract class TarCompressorUtils {
                     if (file == null) continue;
                 }
 
-                if (entry.isDirectory()) {
+                // Strip any AppleDouble "._*" metadata entries from upstream archives.
+        if (entry.getName().contains("/._") || entry.getName().startsWith("._")) continue;
+
+        if (entry.isDirectory()) {
                     if (!file.isDirectory()) file.mkdirs();
                 }
                 else {

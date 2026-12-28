@@ -3,7 +3,7 @@
 # No game files and no graphics driver are fetched or included by default.
 set -euo pipefail
 
-RUNTIME_VERSION=3
+RUNTIME_VERSION=4
 PROTON_TAG=proton-11.0-3-20261226
 FEX_VERSION=2612
 DXVK_VERSION=2.6.2-1

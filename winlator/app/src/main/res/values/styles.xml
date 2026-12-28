@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ElinDroid, based on Winlator (LGPL 2.1). -->
+<resources>
+    <style name="AppThemeBase" parent="@style/Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">#5B8C5A</item>
+        <item name="colorPrimaryDark">#3E6B3D</item>
+        <item name="colorAccent">#8FBF8E</item>
+    </style>
+
+    <style name="AppThemeDark" parent="@style/AppThemeBase">
+        <item name="android:windowBackground">@android:color/background_dark</item>
+        <item name="android:textColorPrimary">@android:color/primary_text_dark</item>
+    </style>
+
+    <style name="AppThemeFullscreenDark" parent="@style/AppThemeDark">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowTranslucentStatus">true</item>
+        <item name="android:windowTranslucentNavigation">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

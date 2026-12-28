@@ -1,0 +1,87 @@
+// ElinDroid launcher app. Based on D2Android / Winlator's Gradle setup (MIT / LGPL 2.1).
+apply plugin: 'com.android.application'
+
+android {
+    // Winlator's Java sources live in package com.winlator and reference R by that name.
+    namespace 'com.winlator'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'at.elindroid'
+        minSdkVersion 26
+        targetSdkVersion 28
+
+        versionCode((project.findProperty('elinVersionCode') ?: '1') as Integer)
+        versionName(project.findProperty('elinVersionName') ?: "0.1.0")
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+
+        resValue 'string', 'app_name', 'ElinDroid'
+    }
+
+    def keystore = rootProject.file(project.findProperty('elinKeystore') ?: 'signing/debug.keystore')
+
+    signingConfigs {
+        debug {
+            storeFile keystore
+            storePassword project.findProperty('elinStorePassword') ?: 'android'
+            keyAlias project.findProperty('elinKeyAlias') ?: 'androiddebugkey'
+            keyPassword project.findProperty('elinKeyPassword') ?: 'android'
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+            debuggable true
+        }
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.debug
+            debuggable false
+        }
+    }
+
+    sourceSets {
+        main.assets.srcDirs += "$buildDir/generated/elindroid-assets"
+    }
+
+    lintOptions {
+        checkReleaseBuilds false
+        abortOnError false
+        error 'MissingTranslation', 'ExtraTranslation', 'NewApi'
+        checkOnly 'MissingTranslation', 'ExtraTranslation', 'NewApi'
+    }
+
+    ndkVersion '24.0.8215888'
+
+    externalNativeBuild {
+        cmake {
+            version '3.22.1'
+            path 'src/main/cpp/CMakeLists.txt'
+        }
+    }
+
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.4.0'
+    implementation 'androidx.preference:preference:1.2.1'
+    implementation 'com.google.android.material:material:1.4.0'
+    implementation 'org.tukaani:xz:1.9'
+    implementation 'org.apache.commons:commons-compress:1.25.0'
+}

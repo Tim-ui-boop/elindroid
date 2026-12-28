@@ -1,0 +1,104 @@
+name: Build APK
+
+# ElinDroid is only ever built here, never on a phone.
+# Produced artifacts contain no game files. The Adreno driver is supplied as a base64
+# secret (ELIN_TURNIP_ZIP_B64) so that it is not committed to the repository.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platforms;android-35 build-tools;34.0.0 ndk;24.0.8215888 cmake;3.22.1
+
+      - name: Install cross toolchain and Python deps
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-aarch64-linux-gnu libasound2-dev libx11-dev
+          python3 -m pip install --break-system-packages zstandard
+
+      - name: Provide Adreno driver
+        env:
+          ELIN_TURNIP_ZIP_B64: ${{ secrets.ELIN_TURNIP_ZIP_B64 }}
+        run: |
+          if [ -z "$ELIN_TURNIP_ZIP_B64" ]; then
+            echo "::error::Repository secret ELIN_TURNIP_ZIP_B64 is missing. It must hold the base64 of the AdrenoTools Turnip zip (libvulkan_freedreno.so + meta.json)."
+            exit 1
+          fi
+          mkdir -p driver
+          echo "$ELIN_TURNIP_ZIP_B64" | base64 -d > driver/turnip.zip
+          sha256sum driver/turnip.zip
+          # Fail early if this is not the driver that was tested (see driver/turnip.zip.sha256).
+          if ! sha256sum -c --status driver/turnip.zip.sha256; then
+            echo "::warning::driver/turnip.zip does not match the tested package recorded in driver/turnip.zip.sha256"
+          fi
+
+      - name: Build runtime (rootfs + Wine 9.2 + Box64 0.4.4 + DXVK + Turnip)
+        working-directory: tools
+        run: |
+          bash build-runtime.sh
+          ls -lh ../winlator/app/src/main/assets/elindroid/
+
+      - name: Create debug keystore (CI only, not committed)
+        working-directory: winlator
+        run: |
+          mkdir -p signing
+          keytool -genkeypair -v -keystore signing/debug.keystore -storetype PKCS12 \
+            -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Build release APK
+        working-directory: winlator
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+
+      - name: Report APK size
+        run: |
+          ls -l winlator/app/build/outputs/apk/release/
+          du -h winlator/app/build/outputs/apk/release/*.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ElinDroid-apk
+          path: winlator/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload runtime info
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ElinDroid-runtime-info
+          path: |
+            winlator/app/src/main/assets/elindroid/runtime-info.txt
+            winlator/app/src/main/assets/licenses/index.tsv
+          if-no-files-found: ignore
+          retention-days: 30

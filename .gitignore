@@ -1,0 +1,31 @@
+# Build output
+winlator/.gradle/
+winlator/build/
+winlator/app/build/
+winlator/.cxx/
+winlator/local.properties
+winlator/.idea/
+*.iml
+
+# Runtime archive: produced by tools/build-runtime.sh in CI, never committed.
+winlator/app/src/main/assets/elindroid/
+
+# Signing material: only ever generated in CI or locally; never commit it.
+winlator/signing/
+*.keystore
+*.jks
+*.p12
+*.pk8
+
+# The Adreno driver is supplied by the user (see driver/README.md); never commit binaries.
+driver/turnip.zip
+driver/*.so
+
+# The user's game is never in this repository.
+Elin/
+*.exe
+UnityPlayer.dll
+
+__pycache__/
+*.pyc
+.DS_Store

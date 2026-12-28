@@ -1,0 +1,172 @@
+package com.elindroid.ui;
+
+import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.elindroid.runtime.ElinRuntime;
+import com.elindroid.runtime.GuestScreen;
+import com.winlator.core.AppUtils;
+import com.winlator.core.EnvVars;
+import com.winlator.winhandler.WinHandler;
+
+import java.io.File;
+
+/**
+ * Runs Elin full screen: the X server view, the touch overlay, a small menu and keyboard toggle.
+ */
+public class GameActivity extends AppCompatActivity {
+    private GuestScreen screen;
+    private TouchOverlay overlay;
+    private LinearLayout menu;
+    private boolean keyboardShown;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        AppUtils.hideSystemUI(this);
+        AppUtils.keepScreenOn(this);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        setContentView(root);
+
+        screen = new GuestScreen(this, root);
+        overlay = new TouchOverlay(this, screen.getXServer(), screen.getWinHandler());
+        screen.addOverlay(overlay);
+        buildMenu(root);
+
+        final File game = ElinRuntime.gameDir(this);
+        if (game == null) {
+            Toast.makeText(this, "No Elin folder selected", Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
+
+        try {
+            ElinRuntime.prepareSession(this);
+        }
+        catch (Exception e) {
+            Toast.makeText(this, "Cannot prepare the session: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
+
+        EnvVars env = ElinRuntime.guestEnv(this);
+        String dosDir = "E:\\";
+        String command = ElinRuntime.guestCommand(ElinRuntime.screenSize(this), dosDir, "Elin.exe", "-screen-fullscreen 0");
+        File log = ElinRuntime.logFile(this, "elin.log");
+        screen.start(command, env, log, status -> runOnUiThread(() -> {
+            if (!isFinishing()) {
+                Toast.makeText(this, "Elin exited (" + status + ")", Toast.LENGTH_SHORT).show();
+                finish();
+            }
+        }));
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private void buildMenu(FrameLayout root) {
+        menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.HORIZONTAL);
+        menu.setGravity(Gravity.CENTER_VERTICAL);
+        menu.setBackgroundColor(0xAA202020);
+
+        Button keyboard = new Button(this);
+        keyboard.setText("Keyboard");
+        keyboard.setBackgroundColor(Color.TRANSPARENT);
+        keyboard.setTextColor(Color.WHITE);
+        keyboard.setOnClickListener(v -> toggleKeyboard());
+        menu.addView(keyboard);
+
+        Button quit = new Button(this);
+        quit.setText("Quit");
+        quit.setBackgroundColor(Color.TRANSPARENT);
+        quit.setTextColor(Color.WHITE);
+        quit.setOnClickListener(v -> {
+            GuestScreen s = screen;
+            if (s != null) s.destroy();
+            finish();
+        });
+        menu.addView(quit);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(44), Gravity.TOP);
+        menu.setLayoutParams(lp);
+        menu.setVisibility(View.GONE);
+        root.addView(menu);
+
+        final Button handle = new Button(this);
+        handle.setText("≡");
+        handle.setBackgroundColor(0x88202020);
+        handle.setTextColor(Color.WHITE);
+        handle.setTextSize(18);
+        handle.setPadding(dp(10), 0, dp(10), 0);
+        handle.setOnClickListener(v -> menu.setVisibility(menu.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, dp(36), Gravity.TOP | Gravity.LEFT);
+        hp.leftMargin = dp(4);
+        hp.topMargin = dp(28);
+        root.addView(handle, hp);
+    }
+
+    private void toggleKeyboard() {
+        keyboardShown = !keyboardShown;
+        if (keyboardShown) AppUtils.showKeyboard(this);
+        else {
+            android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            imm.hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(), 0);
+        }
+        overlay.requestFocus();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (screen != null && screen.onKeyEvent(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (screen != null) screen.resume();
+    }
+
+    @Override
+    protected void onPause() {
+        if (screen != null) screen.pause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (screen != null) {
+            screen.destroy();
+            com.elindroid.runtime.GuestComponent.endGuests(ElinRuntime.rootDir(this));
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (menu.getVisibility() != View.VISIBLE) {
+            menu.setVisibility(View.VISIBLE);
+            return;
+        }
+        super.onBackPressed();
+    }
+}

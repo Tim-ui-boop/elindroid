@@ -1,0 +1,140 @@
+package com.elindroid.runtime;
+
+import android.app.Activity;
+import android.content.SharedPreferences;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+import androidx.preference.PreferenceManager;
+
+import com.winlator.XServerHost;
+import com.winlator.alsaserver.ALSAClient;
+import com.winlator.core.Callback;
+import com.winlator.core.EnvVars;
+import com.winlator.widget.XServerView;
+import com.winlator.winhandler.WinHandler;
+import com.winlator.xconnector.UnixSocketConfig;
+import com.winlator.xenvironment.RootFS;
+import com.winlator.xenvironment.XEnvironment;
+import com.winlator.xenvironment.components.ALSAServerComponent;
+import com.winlator.xenvironment.components.NetworkInfoUpdateComponent;
+import com.winlator.xenvironment.components.SysVSharedMemoryComponent;
+import com.winlator.xenvironment.components.XServerComponent;
+import com.winlator.xserver.ScreenInfo;
+import com.winlator.xserver.XServer;
+
+import java.io.File;
+
+/**
+ * Owns the X server, the view that draws it, the ALSA audio bridge and the guest process.
+ * Reduced from D2Android's D2GuestScreen (MIT): no Vortek/Mali, no exit guard, no pause watchdog.
+ */
+public class GuestScreen implements XServerHost {
+    private final Activity activity;
+    private final SharedPreferences preferences;
+    private final FrameLayout root;
+    private final WinHandler winHandler = new WinHandler(this);
+    private final XServer xServer;
+    private final XServerView xServerView;
+    private final TextView loadingView;
+    private XEnvironment environment;
+    private GuestComponent guest;
+
+    public GuestScreen(Activity activity, FrameLayout root) {
+        this.activity = activity;
+        this.preferences = PreferenceManager.getDefaultSharedPreferences(activity);
+        this.root = root;
+
+        ScreenInfo screenInfo = new ScreenInfo(ElinRuntime.screenSize(activity));
+        xServer = new XServer(this, screenInfo);
+        xServer.setWinHandler(winHandler);
+        // XServerView creates its own GLRenderer bound to this XServer.
+        xServerView = new XServerView(activity, xServer);
+        root.addView(xServerView, new FrameLayout.LayoutParams(-1, -1));
+
+        loadingView = new TextView(activity);
+        loadingView.setText("Starting Elin…");
+        loadingView.setTextColor(0xFFFFFFFF);
+        loadingView.setTextSize(18);
+        loadingView.setGravity(Gravity.CENTER);
+        root.addView(loadingView, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    public XServer getXServer() {
+        return xServer;
+    }
+
+    public WinHandler getWinHandler() {
+        return winHandler;
+    }
+        loadingView.setVisibility(View.GONE);
+    }
+
+    public void addOverlay(View overlay) {
+        root.addView(overlay, root.indexOfChild(xServerView) + 1);
+    }
+
+    public void start(String command, EnvVars env, File outputFile, Callback<Integer> onEnded) {
+        File rootDir = ElinRuntime.rootDir(activity);
+        String rootPath = rootDir.getPath();
+        environment = new XEnvironment(activity, RootFS.find(activity));
+        environment.addComponent(new SysVSharedMemoryComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.SYSVSHM_SERVER_PATH)));
+        environment.addComponent(new XServerComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.XSERVER_PATH)));
+        environment.addComponent(new NetworkInfoUpdateComponent());
+        environment.addComponent(new ALSAServerComponent(UnixSocketConfig.create(rootPath, UnixSocketConfig.ALSA_SERVER_PATH), new ALSAClient.Options()));
+        environment.addComponent(guest = new GuestComponent(rootDir, command, env, onEnded, outputFile));
+        environment.startEnvironmentComponents();
+        winHandler.start();
+    }
+
+    public boolean isStarted() {
+        return environment != null;
+    }
+
+    public void resume() {
+        if (environment == null) return;
+        xServerView.onResume();
+        environment.onResume();
+    }
+
+    public void pause() {
+        if (environment == null) return;
+        environment.onPause();
+        xServerView.onPause();
+    }
+
+    public void destroy() {
+        winHandler.stop();
+        if (environment != null) environment.stopEnvironmentComponents();
+        environment = null;
+    }
+
+    public boolean onKeyEvent(KeyEvent event) {
+        return !winHandler.onKeyEvent(event) && xServer.keyboard.onKeyEvent(event);
+    }
+
+    @Override
+    public Activity getActivity() {
+        return activity;
+    }
+
+    @Override
+    public XServer getXServer() {
+        return xServer;
+    }
+
+    @Override
+    public XServerView getXServerView() {
+        return xServerView;
+    }
+
+    @Override
+    public SharedPreferences getPreferences() {
+        return preferences;
+    }
+}

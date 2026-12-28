@@ -96,7 +96,7 @@ public class GuestScreen implements XServerHost {
 
     private volatile boolean destroyed;
 
-    public void start(String command, EnvVars env, File outputFile, Callback<Integer> onEnded) {
+    public void start(String[] command, EnvVars env, File outputFile, Callback<Integer> onEnded) {
         synchronized (this) {
             if (destroyed) return;
         }

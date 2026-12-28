@@ -5,7 +5,6 @@ import android.content.SharedPreferences;
 
 import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
-import com.winlator.core.StringUtils;
 import com.winlator.core.TarCompressorUtils;
 import com.winlator.core.WineRegistryEditor;
 import com.winlator.xconnector.UnixSocketConfig;
@@ -46,8 +45,12 @@ public final class ElinRuntime {
     }
 
     public static File logFile(Context context, String name) {
-        File dir = new File(context.getFilesDir(), "logs");
-        dir.mkdirs();
+        File dir = new File(android.os.Environment.getExternalStoragePublicDirectory(
+            android.os.Environment.DIRECTORY_DOWNLOADS), "ElinDroid/logs");
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            dir = new File(context.getFilesDir(), "logs");
+            dir.mkdirs();
+        }
         return new File(dir, name);
     }
 
@@ -271,9 +274,21 @@ public final class ElinRuntime {
         return width + "x" + height;
     }
 
-    public static String guestCommand(String screenSize, String dosDir, String program, String args) {
-        return "wine explorer /desktop=nogui," + screenSize + " C:\\windows\\winhandler.exe /dir "
-            + StringUtils.escapeDOSPath(dosDir) + " \"" + program + "\"" + (args == null || args.isEmpty() ? "" : " " + args);
+    public static String[] guestCommand(String screenSize, String dosDir, String program, String... args) {
+        java.util.List<String> cmd = new java.util.ArrayList<>();
+        cmd.add("wine");
+        cmd.add("explorer");
+        cmd.add("/desktop=nogui," + screenSize);
+        cmd.add("C:\\windows\\winhandler.exe");
+        cmd.add("/dir");
+        cmd.add(dosDir);
+        cmd.add(program);
+        if (args != null) {
+            for (String arg : args) {
+                if (arg != null && !arg.isEmpty()) cmd.add(arg);
+            }
+        }
+        return cmd.toArray(new String[0]);
     }
 
     /** Environment for the Box64 → Wine process. Tuned for a Unity game. */
@@ -328,7 +343,14 @@ public final class ElinRuntime {
         env.put("DXVK_LOG_LEVEL", "warn");
         env.put("DXVK_STATE_CACHE_PATH", "Z:\\home\\xuser\\.cache");
         env.put("DXVK_CONFIG_FILE", "Z:\\home\\xuser\\.config\\dxvk.conf");
-        env.put("DXVK_LOG_PATH", "Z:\\home\\xuser\\.config\\dxvk-logs");
+        File dxvkLogDir = new File(android.os.Environment.getExternalStoragePublicDirectory(
+            android.os.Environment.DIRECTORY_DOWNLOADS), "ElinDroid/logs");
+        if (dxvkLogDir.isDirectory() || dxvkLogDir.mkdirs()) {
+            env.put("DXVK_LOG_PATH", "D:\\ElinDroid\\logs");
+        }
+        else {
+            env.put("DXVK_LOG_PATH", "Z:\\home\\xuser\\.config\\dxvk-logs");
+        }
         env.put("WINEDEBUG", "err+module,err+vulkan,err+winediag");
         env.put("WINEPREFIX", root + "/home/xuser/.wine");
         return env;

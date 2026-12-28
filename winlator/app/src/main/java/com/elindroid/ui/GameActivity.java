@@ -84,9 +84,17 @@ public class GameActivity extends AppCompatActivity {
         if (destroyed || isFinishing() || isDestroyed()) return;
 
         EnvVars env = ElinRuntime.guestEnv(this);
+        // Pass argv directly (avoid StringUtils.escapeDOSPath + splitCommand merging "E:\\" and "Elin.exe").
         String dosDir = "E:\\";
-        String command = ElinRuntime.guestCommand(screen.getXServer().screenInfo.toString(), dosDir, "Elin.exe", "-screen-fullscreen 0");
+        String[] command = ElinRuntime.guestCommand(screen.getXServer().screenInfo.toString(), dosDir, "E:\\Elin.exe", "-screen-fullscreen", "0");
         File log = ElinRuntime.logFile(this, "elin.log");
+        File game = ElinRuntime.gameDir(this);
+        File eDrive = new File(ElinRuntime.prefixDir(this), "dosdevices/e:");
+        try (java.io.FileWriter w = new java.io.FileWriter(log, false)) {
+            w.write("[elindroid] gameDir=" + (game == null ? "null" : game.getAbsolutePath()) + "\n");
+            w.write("[elindroid] e: exists=" + eDrive.exists() + " elin.exe=" + new File(eDrive, "Elin.exe").isFile() + "\n");
+        }
+        catch (Exception ignored) {}
         screen.start(command, env, log, status -> runOnUiThread(() -> {
             if (!isFinishing() && !isDestroyed()) {
                 Toast.makeText(this, "Elin exited (" + status + ")", Toast.LENGTH_SHORT).show();

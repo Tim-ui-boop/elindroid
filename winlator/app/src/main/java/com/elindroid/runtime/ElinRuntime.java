@@ -23,7 +23,7 @@ public final class ElinRuntime {
     public static final String ASSET = "elindroid/runtime.txz";
     public static final String INFO_ASSET = "elindroid/runtime-info.txt";
     private static final String MARKER = ".elindroid/installed";
-    private static final String PREFIX_MARKER = ".elindroid-prefix";
+    private static final String PREFIX_MARKER = ".elindroid/prefix";
     private static final String PREFIX_VERSION = "1";
     public static final String GAME_EXE = "Elin.exe";
 
@@ -84,10 +84,14 @@ public final class ElinRuntime {
         return info(context, "version");
     }
 
+    private static String readText(File file) {
+        return file.isFile() ? FileUtils.readString(file) : null;
+    }
+
     public static boolean isInstalled(Context context) {
         String bundled = bundledVersion(context);
         if (bundled == null) return false;
-        String installed = FileUtils.readString(new File(rootDir(context), MARKER));
+        String installed = readText(new File(rootDir(context), MARKER));
         return installed != null && installed.trim().equals(bundled)
             && new File(rootDir(context), "usr/local/bin/box64").isFile()
             && new File(rootDir(context), "opt/wine/bin/wine").isFile();
@@ -110,14 +114,23 @@ public final class ElinRuntime {
         catch (NumberFormatException ignored) {}
 
         final long finalTotal = total;
+        final long[] done = {0};
+        final int[] lastPercent = {-1};
         boolean ok = TarCompressorUtils.extract(TarCompressorUtils.Type.XZ, context, ASSET, root, (file, size) -> {
-            progress.update("Extracting runtime… " + pct(file.length(), finalTotal));
+            done[0] += size;
+            int percent = (int) Math.min(100, done[0] * 100 / finalTotal);
+            if (percent != lastPercent[0]) {
+                lastPercent[0] = percent;
+                progress.update("Extracting runtime… " + percent + "%");
+            }
             return file;
         });
         if (!ok || !new File(root, "usr/local/bin/box64").isFile()) {
             throw new IOException("runtime extraction failed");
         }
-        FileUtils.writeString(new File(root, MARKER), version + "\n");
+        File marker = new File(root, MARKER);
+        marker.getParentFile().mkdirs();
+        FileUtils.writeString(marker, version + "\n");
         if (DriverManager.hasDriver(context)) {
             progress.update("Installing graphics driver…");
             DriverManager.install(context);
@@ -126,31 +139,38 @@ public final class ElinRuntime {
         setupPrefix(context, progress);
     }
 
-    private static String pct(long bytes, long total) {
-        return Math.min(100, (int) (bytes * 100 / total)) + "%";
-    }
-
     public static boolean isPrefixReady(Context context) {
-        return FileUtils.readString(new File(rootDir(context), PREFIX_MARKER)) != null;
+        String bundled = bundledVersion(context);
+        if (bundled == null) return false;
+        String marker = readText(new File(rootDir(context), PREFIX_MARKER));
+        return marker != null && marker.trim().equals(PREFIX_VERSION + "/" + bundled)
+            && new File(prefixDir(context), "system.reg").isFile();
     }
 
     /** Creates the Wine prefix on first run and configures it for DXVK + the ALSA audio path. */
     public static void setupPrefix(Context context, Progress progress) throws IOException {
+        File root = rootDir(context);
         File prefix = prefixDir(context);
         EnvVars env = guestEnv(context);
         if (!new File(prefix, "system.reg").isFile()) {
+            FileUtils.delete(prefix);
             progress.update("Initialising Wine (wineboot)…");
-            new File(rootDir(context), "tmp/shm").mkdirs();
+            env.put("WINEDLLOVERRIDES", "mscoree,mshtml=d");
+            env.remove("DISPLAY");
+            new File(root, "tmp/shm").mkdirs();
             File log = logFile(context, "wineboot.log");
-            int status = run(env, rootDir(context), log, 600, rootDir(context) + "/usr/local/bin/box64", "wine", "wineboot", "-i");
-            run(env, rootDir(context), null, 60, rootDir(context) + "/usr/local/bin/box64", "wineserver", "-w");
+            String box64 = root + "/usr/local/bin/box64";
+            int status = run(env, root, log, 600, box64, root + "/opt/wine/bin/wine", "wineboot", "-i");
+            run(env, root, null, 60, box64, root + "/opt/wine/bin/wineserver", "-w");
             if (status != 0 || !new File(prefix, "system.reg").isFile()) {
                 throw new IOException("wineboot failed (status " + status + "), see logs/wineboot.log");
             }
         }
         progress.update("Configuring Wine…");
         configurePrefix(context);
-        FileUtils.writeString(new File(rootDir(context), PREFIX_MARKER), PREFIX_VERSION + "/" + bundledVersion(context) + "\n");
+        File marker = new File(root, PREFIX_MARKER);
+        marker.getParentFile().mkdirs();
+        FileUtils.writeString(marker, PREFIX_VERSION + "/" + bundledVersion(context) + "\n");
     }
 
     private static int run(EnvVars env, File workDir, File log, int timeoutSeconds, String... command) throws IOException {
@@ -195,6 +215,10 @@ public final class ElinRuntime {
             File f32 = new File(dxvk, "syswow64/" + dll + ".dll");
             if (f32.isFile()) copyFile(f32, new File(windows, "syswow64/" + dll + ".dll"));
         }
+
+        File winhandler = new File(root, "opt/elindroid/winhandler.exe");
+        if (!winhandler.isFile()) throw new IOException("runtime is missing winhandler.exe");
+        copyFile(winhandler, new File(windows, "winhandler.exe"));
 
         FileUtils.writeString(new File(prefix, ".update-timestamp"), "disable\n");
 
@@ -242,7 +266,9 @@ public final class ElinRuntime {
     public static String screenSize(android.app.Activity activity) {
         android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
         activity.getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
-        return metrics.widthPixels + "x" + metrics.heightPixels;
+        int width = Math.max(metrics.widthPixels, metrics.heightPixels);
+        int height = Math.min(metrics.widthPixels, metrics.heightPixels);
+        return width + "x" + height;
     }
 
     public static String guestCommand(String screenSize, String dosDir, String program, String args) {
@@ -303,7 +329,7 @@ public final class ElinRuntime {
         env.put("DXVK_STATE_CACHE_PATH", "Z:\\home\\xuser\\.cache");
         env.put("DXVK_CONFIG_FILE", "Z:\\home\\xuser\\.config\\dxvk.conf");
         env.put("DXVK_LOG_PATH", "Z:\\home\\xuser\\.config\\dxvk-logs");
-        env.put("WINEDEBUG", "-all");
+        env.put("WINEDEBUG", "err+module,err+vulkan,err+winediag");
         env.put("WINEPREFIX", root + "/home/xuser/.wine");
         return env;
     }
@@ -319,7 +345,8 @@ public final class ElinRuntime {
         config.mkdirs();
         new File(root, "home/xuser/.cache").mkdirs();
         FileUtils.writeString(new File(config, "dxvk.conf"), "d3d11.constantBufferRangeCheck = \"True\"\n");
-        if (!DriverManager.isInstalled(context)) DriverManager.install(context);
+        new File(config, "dxvk-logs").mkdirs();
+        if (DriverManager.hasDriver(context) && !DriverManager.isInstalled(context)) DriverManager.install(context);
         refreshDrives(context);
     }
 }

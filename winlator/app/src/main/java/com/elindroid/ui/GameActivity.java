@@ -70,7 +70,7 @@ public class GameActivity extends AppCompatActivity {
 
         EnvVars env = ElinRuntime.guestEnv(this);
         String dosDir = "E:\\";
-        String command = ElinRuntime.guestCommand(ElinRuntime.screenSize(this), dosDir, "Elin.exe", "-screen-fullscreen 0");
+        String command = ElinRuntime.guestCommand(screen.getXServer().screenInfo.toString(), dosDir, "Elin.exe", "-screen-fullscreen 0");
         File log = ElinRuntime.logFile(this, "elin.log");
         screen.start(command, env, log, status -> runOnUiThread(() -> {
             if (!isFinishing()) {

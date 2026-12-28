@@ -51,18 +51,21 @@ public class TouchOverlay extends View {
     }
 
     private void movePointer(float x, float y) {
-        xServer.pointer.setPosition((int) x, (int) y);
+        int vw = getWidth(), vh = getHeight();
+        int sx = vw > 0 ? Math.round(x * xServer.screenInfo.width / vw) : (int) x;
+        int sy = vh > 0 ? Math.round(y * xServer.screenInfo.height / vh) : (int) y;
+        xServer.injectPointerMove(sx, sy);
     }
 
     private void click(Pointer.Button button) {
-        int down = button == Pointer.Button.BUTTON_LEFT ? MouseEventFlags.LEFTDOWN : MouseEventFlags.RIGHTDOWN;
-        int up = button == Pointer.Button.BUTTON_LEFT ? MouseEventFlags.LEFTUP : MouseEventFlags.RIGHTUP;
-        winHandler.mouseEvent(down, 0, 0, 0);
-        winHandler.mouseEvent(up, 0, 0, 0);
+        xServer.injectPointerButtonPress(button);
+        xServer.injectPointerButtonRelease(button);
     }
 
     private void wheel(int delta) {
-        winHandler.mouseEvent(MouseEventFlags.WHEEL, 0, 0, delta);
+        Pointer.Button button = delta > 0 ? Pointer.Button.BUTTON_SCROLL_UP : Pointer.Button.BUTTON_SCROLL_DOWN;
+        xServer.injectPointerButtonPress(button);
+        xServer.injectPointerButtonRelease(button);
     }
 
     @Override
@@ -82,7 +85,7 @@ public class TouchOverlay extends View {
                     twoFinger = true;
                     handler.removeCallbacks(longPress);
                     if (dragging) {
-                        winHandler.mouseEvent(MouseEventFlags.LEFTUP, 0, 0, 0);
+                        xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
                         dragging = false;
                     }
                     pinchDist = distance(event);
@@ -110,7 +113,7 @@ public class TouchOverlay extends View {
                     movePointer(x, y);
                     if (!dragging && !longPressed) {
                         dragging = true;
-                        winHandler.mouseEvent(MouseEventFlags.LEFTDOWN, 0, 0, 0);
+                        xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT);
                     }
                 }
                 lastX = x;
@@ -124,7 +127,7 @@ public class TouchOverlay extends View {
             case MotionEvent.ACTION_UP:
                 handler.removeCallbacks(longPress);
                 if (dragging) {
-                    winHandler.mouseEvent(MouseEventFlags.LEFTUP, 0, 0, 0);
+                    xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
                     dragging = false;
                 }
                 else if (!moved && !longPressed) click(Pointer.Button.BUTTON_LEFT);
@@ -133,7 +136,7 @@ public class TouchOverlay extends View {
 
             case MotionEvent.ACTION_CANCEL:
                 handler.removeCallbacks(longPress);
-                if (dragging) winHandler.mouseEvent(MouseEventFlags.LEFTUP, 0, 0, 0);
+                if (dragging) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
                 dragging = false;
                 twoFinger = false;
                 activePointer = -1;

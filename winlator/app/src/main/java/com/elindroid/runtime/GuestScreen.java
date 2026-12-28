@@ -26,6 +26,7 @@ import com.winlator.xenvironment.components.NetworkInfoUpdateComponent;
 import com.winlator.xenvironment.components.SysVSharedMemoryComponent;
 import com.winlator.xenvironment.components.XServerComponent;
 import com.winlator.xserver.ScreenInfo;
+import com.winlator.xserver.Window;
 import com.winlator.xserver.XServer;
 
 import java.io.File;
@@ -53,8 +54,24 @@ public class GuestScreen implements XServerHost {
         ScreenInfo screenInfo = new ScreenInfo(ElinRuntime.screenSize(activity));
         xServer = new XServer(this, screenInfo);
         xServer.setWinHandler(winHandler);
+        xServer.windowManager.addOnWindowModificationListener(new com.winlator.xserver.WindowManager.OnWindowModificationListener() {
+            private boolean firstWindow = true;
+
+            @Override
+            public void onMapWindow(Window window) {
+                if (firstWindow && window.isRenderable() && !window.getClassName().isEmpty()) {
+                    firstWindow = false;
+                    activity.runOnUiThread(() -> loadingView.setVisibility(View.GONE));
+                }
+                if (window.attributes.isViewable() && window.isDesktopWindow()) {
+                    window.attributes.setViewable(false);
+                    if (window.attributes.isEnabled()) window.disableAllDescendants();
+                }
+            }
+        });
         // XServerView creates its own GLRenderer bound to this XServer.
         xServerView = new XServerView(activity, xServer);
+        xServer.setRenderer(xServerView.getRenderer());
         root.addView(xServerView, new FrameLayout.LayoutParams(-1, -1));
 
         loadingView = new TextView(activity);

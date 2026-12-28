@@ -55,8 +55,10 @@ public final class DriverManager {
             if (dst.exists()) dst.delete();
             if (!tmp.renameTo(dst)) throw new IOException("cannot store the driver");
             // A new driver must be installed into the runtime before the next launch.
-            new File(ElinRuntime.rootDir(context), ".elindroid/driver-installed").delete();
-            FileUtils.writeString(new File(ElinRuntime.rootDir(context), ".elindroid/driver-note"),
+            File metaDir = new File(ElinRuntime.rootDir(context), ".elindroid");
+            metaDir.mkdirs();
+            new File(metaDir, "driver-installed").delete();
+            FileUtils.writeString(new File(metaDir, "driver-note"),
                 (meta == null ? "" : meta.driverVersion + "\n"));
         }
         finally {
@@ -167,9 +169,11 @@ public final class DriverManager {
         File icdDir = new File(root, "usr/share/vulkan/icd.d");
         icdDir.mkdirs();
         File icd = new File(icdDir, "freedreno_icd.aarch64.json");
-        FileUtils.writeString(icd, "{\"ICD\":{\"api_version\":\"1.1.128\",\"library_path\":\"../../../../usr/lib/" + libName
+        FileUtils.writeString(icd, "{\"ICD\":{\"api_version\":\"1.1.128\",\"library_path\":\"../../../../usr/lib/" + LIB_NAME
             + "\"},\"file_format_version\":\"1.0.0\"}\n");
-        FileUtils.writeString(new File(root, ".elindroid/driver-installed"), (meta == null ? "" : meta.driverVersion) + "\n");
+        File metaDir = new File(root, ".elindroid");
+        metaDir.mkdirs();
+        FileUtils.writeString(new File(metaDir, "driver-installed"), (meta == null ? "" : meta.driverVersion) + "\n");
     }
 
     public static boolean isInstalled(Context context) {

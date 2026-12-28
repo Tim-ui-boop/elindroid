@@ -65,12 +65,26 @@ for path in ["winlator/app/src/main/AndroidManifest.xml"] + glob.glob("winlator/
         if name not in defined:
             errors.append(f"{path}: unresolved R.{kind}.{name}")
 
-# 4. Manifest classes and native sources exist.
-for cls in re.findall(r'<activity\s+android:name="\.?([\w.]+)"|<provider\s+android:name="([\w.]+)"', open("winlator/app/src/main/AndroidManifest.xml").read()):
-    cls = cls[0] or cls[1]
-    base = cls.rsplit(".", 1)[-1] if not cls.startswith("androidx") else cls
-    if not glob.glob(f"winlator/app/src/main/java/**/{base.replace('.', '/')}.java", recursive=True) and not cls.startswith("androidx"):
-        errors.append("manifest class missing: " + cls)
+# 4. Manifest classes (resolved against Gradle namespace) and native sources exist.
+manifest_text = open("winlator/app/src/main/AndroidManifest.xml", encoding="utf-8").read()
+gradle_text = open("winlator/app/build.gradle", encoding="utf-8").read()
+ns_match = re.search(r"namespace\s+'([\w.]+)'", gradle_text)
+namespace = ns_match.group(1) if ns_match else ""
+for cls in re.findall(r'<(?:activity|service|receiver|provider)\s+[^>]*android:name="([\w.$]+)"', manifest_text):
+    if cls.startswith("androidx.") or cls.startswith("android."):
+        continue
+    if cls.startswith("."):
+        fqcn = namespace + cls
+    elif "." not in cls and namespace:
+        fqcn = namespace + "." + cls
+    else:
+        fqcn = cls
+    java_path = os.path.join("winlator/app/src/main/java", fqcn.replace(".", "/") + ".java")
+    if not os.path.isfile(java_path):
+        errors.append(f"manifest class missing: {cls} -> {java_path}")
+for intent_cat in re.findall(r'<category\s+android:name="([^"]+)"', manifest_text):
+    if " " in intent_cat:
+        errors.append(f"manifest category contains whitespace: {intent_cat!r}")
 for src in re.findall(r"src/[\w./]+\.c", open("winlator/app/src/main/cpp/winlator/CMakeLists.txt").read()):
     if not os.path.isfile(os.path.join("winlator/app/src/main/cpp/winlator", src)):
         errors.append("CMake source missing: " + src)

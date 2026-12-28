@@ -47,7 +47,8 @@ public class MainActivity extends AppCompatActivity {
         buildUi();
         if (!hasStoragePermission()) requestStoragePermission();
         refresh();
-        if (ElinRuntime.gameDir(this) != null && !ElinRuntime.isInstalled(this)) installRuntime();
+        if (ElinRuntime.gameDir(this) != null && DriverManager.hasDriver(this)
+            && (!ElinRuntime.isInstalled(this) || !ElinRuntime.isPrefixReady(this))) installRuntime();
     }
 
     private boolean hasStoragePermission() {
@@ -143,12 +144,23 @@ public class MainActivity extends AppCompatActivity {
         TextView driver = layout.findViewWithTag("driver");
         driver.setText(DriverManager.hasDriver(this) ? "Driver: " + DriverManager.driverLabel(this)
             : "No driver yet. Import a Turnip zip for your Adreno chipset.");
-        boolean ready = game != null && DriverManager.hasDriver(this) && ElinRuntime.isInstalled(this);
+        boolean ready = game != null && DriverManager.hasDriver(this)
+            && ElinRuntime.isInstalled(this) && ElinRuntime.isPrefixReady(this);
         playButton.setEnabled(ready && !busy);
         folderButton.setEnabled(!busy);
         driverButton.setEnabled(!busy);
         String msg = "";
-        if (!ElinRuntime.isInstalled(this)) msg = "The compatibility runtime installs on first start (one-time, ~1 minute).";
+        if (ElinRuntime.isInstalled(this)) {
+            if (!ElinRuntime.isPrefixReady(this)) {
+                msg = "Wine prefix needs setup before first play.";
+            }
+            else if (game != null && DriverManager.hasDriver(this)) {
+                msg = "Ready to play.";
+            }
+        }
+        else {
+            msg = "The compatibility runtime installs once game folder and driver are chosen (~1 minute).";
+        }
         status.setText(msg);
     }
 
@@ -184,7 +196,7 @@ public class MainActivity extends AppCompatActivity {
                 progress.setVisibility(View.GONE);
                 if (err != null) status.setText("Driver rejected: " + err);
                 refresh();
-                if (err == null && ElinRuntime.isInstalled(this)) installRuntime();
+                if (err == null && (!ElinRuntime.isInstalled(this) || !ElinRuntime.isPrefixReady(this))) installRuntime();
             });
         }, "DriverImport").start();
     }
@@ -240,7 +252,7 @@ public class MainActivity extends AppCompatActivity {
         }
         ElinRuntime.setGameDir(this, dir);
         refresh();
-        if (DriverManager.hasDriver(this) && !ElinRuntime.isInstalled(this)) installRuntime();
+        if (DriverManager.hasDriver(this) && (!ElinRuntime.isInstalled(this) || !ElinRuntime.isPrefixReady(this))) installRuntime();
     }
 
     private void installRuntime() {
@@ -269,7 +281,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void launch() {
-        if (busy || !ElinRuntime.isInstalled(this)) return;
+        if (busy || !ElinRuntime.isInstalled(this) || !ElinRuntime.isPrefixReady(this)) return;
         startActivity(new Intent(this, GameActivity.class));
     }
 

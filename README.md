@@ -10,12 +10,11 @@ contains **no game files**. Not affiliated with or endorsed by Lafrontier.
 
 ## Status
 
-Early foundation. Nothing here has been play-tested with Elin yet. Expect it not to work on
-the first tries; see *Troubleshooting* for how to get logs.
+Early foundation. The launch-crash manifest bug (`ClassNotFoundException`) and several first-boot runtime bugs (missing `winhandler.exe`, `GuestComponent` missing `box64` prefix, `XServer.setRenderer` null crash, Wine prefix path/symlink issues) have been fixed and await on-device playtesting.
 
 | Milestone | State |
 |---|---|
-| Diablo-free launcher with its own identity, built by GitHub Actions | in progress |
+| Diablo-free launcher with its own identity, built by GitHub Actions | builds (48 MB APK); manifest + first-boot fixes pending verification |
 | 64-bit DXVK + user Turnip driver runtime | written, untested on device |
 | Elin boots to its main menu | untested |
 | World generation, maps, saving | untested |

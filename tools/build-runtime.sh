@@ -3,7 +3,7 @@
 # Adapted from D2Android (MIT License). No Diablo II components are fetched.
 set -euo pipefail
 
-RUNTIME_VERSION=1
+RUNTIME_VERSION=2
 BOX64_VERSION=0.4.4
 DXVK_VERSION=2.4.1
 

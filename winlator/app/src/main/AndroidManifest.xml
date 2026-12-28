@@ -32,18 +32,17 @@
         android:theme="@style/AppThemeDark">
 
         <activity
-            android:name=".ui.MainActivity"
+            android:name="com.elindroid.ui.MainActivity"
             android:exported="true"
             android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category GAME" />
             </intent-filter>
         </activity>
 
         <activity
-            android:name=".ui.GameActivity"
+            android:name="com.elindroid.ui.GameActivity"
             android:exported="false"
             android:theme="@style/AppThemeFullscreenDark"
             android:launchMode="singleTask"

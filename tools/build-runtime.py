@@ -58,9 +58,10 @@ ROOTFS_EXCLUDE = [re.compile(p) for p in (
     r"^usr/lib/alsa-lib/libasound_module_pcm_android_aserver\.so$",
 )]
 
-# From Winlator's rootfs_patches: keep only the ALSA client plugin and the icons Wine wants.
+# From Winlator's rootfs_patches: keep the ALSA client plugin, winhandler.exe, and the icons Wine wants.
 PATCHES_KEEP = {
     "usr/lib/alsa-lib/libasound_module_pcm_android_aserver.so": "usr/lib/alsa-lib/libasound_module_pcm_android_aserver.so",
+    "home/xuser/.wine/drive_c/windows/winhandler.exe": "opt/elindroid/winhandler.exe",
 }
 PATCHES_KEEP_PREFIX = ("usr/share/icons/",)
 
@@ -328,6 +329,8 @@ def main():
             return PATCHES_KEEP[p]
         return p if p.startswith(PATCHES_KEEP_PREFIX) else None
     print("rootfs_patches: %d entries" % extract(inputs["rootfs_patches"], root, patches))
+    if not os.path.isfile(os.path.join(root, "opt/elindroid/winhandler.exe")):
+        sys.exit("rootfs_patches archive lacks winhandler.exe")
     print("box64: %d" % extract(inputs["box64"], root, lambda p: p if p == "usr/local/bin/box64" else None))
 
     # DXVK: 64-bit DLLs go to system32 for the game, 32-bit DLLs to syswow64 for 32-bit helpers.

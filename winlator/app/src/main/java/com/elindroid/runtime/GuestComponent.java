@@ -69,7 +69,9 @@ public class GuestComponent extends EnvironmentComponent {
     @Override
     public void start() {
         final Handler handler = new Handler(Looper.getMainLooper());
-        pid = ProcessHelper.exec(guestCommand, envVars, rootDir, status -> {
+        new File(rootDir, "tmp/shm").mkdirs();
+        String command = rootDir.getPath() + "/usr/local/bin/box64 " + guestCommand;
+        pid = ProcessHelper.exec(command, envVars, rootDir, status -> {
             pid = -1;
             ended = true;
             handler.post(() -> {

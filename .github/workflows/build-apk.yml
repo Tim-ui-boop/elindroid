@@ -1,8 +1,7 @@
 name: Build APK
 
-# ElinDroid is only ever built here, never on a phone.
-# Produced artifacts contain no game files. The Adreno driver is supplied as a base64
-# secret (ELIN_TURNIP_ZIP_B64) so that it is not committed to the repository.
+# ElinDroid is only ever built here, never on a phone. Artifacts contain no game files
+# and no graphics driver: both are imported by the user inside the app.
 
 on:
   push:
@@ -43,23 +42,12 @@ jobs:
           sudo apt-get install -y -q gcc-aarch64-linux-gnu libasound2-dev libx11-dev
           python3 -m pip install --break-system-packages zstandard
 
-      - name: Provide Adreno driver
-        env:
-          ELIN_TURNIP_ZIP_B64: ${{ secrets.ELIN_TURNIP_ZIP_B64 }}
+      - name: Static checks (no SDK needed)
         run: |
-          if [ -z "$ELIN_TURNIP_ZIP_B64" ]; then
-            echo "::error::Repository secret ELIN_TURNIP_ZIP_B64 is missing. It must hold the base64 of the AdrenoTools Turnip zip (libvulkan_freedreno.so + meta.json)."
-            exit 1
-          fi
-          mkdir -p driver
-          echo "$ELIN_TURNIP_ZIP_B64" | base64 -d > driver/turnip.zip
-          sha256sum driver/turnip.zip
-          # Fail early if this is not the driver that was tested (see driver/turnip.zip.sha256).
-          if ! sha256sum -c --status driver/turnip.zip.sha256; then
-            echo "::warning::driver/turnip.zip does not match the tested package recorded in driver/turnip.zip.sha256"
-          fi
+          python3 tools/check-api.py
+          python3 tools/check-repo.py
 
-      - name: Build runtime (rootfs + Wine 9.2 + Box64 0.4.4 + DXVK + Turnip)
+      - name: Build runtime (rootfs + Wine 9.2 + Box64 0.4.4 + DXVK 2.4.1, no driver)
         working-directory: tools
         run: |
           bash build-runtime.sh
@@ -97,8 +85,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ElinDroid-runtime-info
-          path: |
-            winlator/app/src/main/assets/elindroid/runtime-info.txt
-            winlator/app/src/main/assets/licenses/index.tsv
+          path: winlator/app/src/main/assets/elindroid/runtime-info.txt
           if-no-files-found: ignore
           retention-days: 30

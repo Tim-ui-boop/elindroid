@@ -21,22 +21,23 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
+import com.elindroid.runtime.DriverManager;
 import com.elindroid.runtime.ElinRuntime;
 import com.winlator.core.AppUtils;
 import com.winlator.core.FileUtils;
-
 import java.io.File;
+import java.io.InputStream;
 
 /**
  * Start screen: install the runtime on first run, let the user pick the Elin folder, launch.
  */
 public class MainActivity extends AppCompatActivity {
-    private static final int REQUEST_STORAGE = 1, REQUEST_PICK_FOLDER = 2;
+    private static final int REQUEST_STORAGE = 1, REQUEST_PICK_FOLDER = 2, REQUEST_PICK_DRIVER = 3;
 
     private LinearLayout layout;
     private TextView status;
     private ProgressBar progress;
-    private Button playButton, folderButton;
+    private Button playButton, folderButton, driverButton;
     private boolean busy;
 
     @Override
@@ -102,6 +103,16 @@ public class MainActivity extends AppCompatActivity {
         folder.setPadding(0, dp(8), 0, dp(16));
         layout.addView(folder);
 
+        driverButton = new Button(this);
+        driverButton.setText("Choose graphics driver (Adreno)");
+        driverButton.setOnClickListener(v -> pickDriver());
+        layout.addView(driverButton);
+
+        TextView driver = new TextView(this);
+        driver.setTag("driver");
+        driver.setPadding(0, dp(8), 0, dp(16));
+        layout.addView(driver);
+
         playButton = new Button(this);
         playButton.setText("Play");
         playButton.setEnabled(false);
@@ -125,10 +136,53 @@ public class MainActivity extends AppCompatActivity {
         File game = ElinRuntime.gameDir(this);
         TextView folder = layout.findViewWithTag("folder");
         folder.setText(game == null ? "No game folder selected." : "Game: " + game.getName());
-        boolean ready = game != null && ElinRuntime.isInstalled(this);
+        TextView driver = layout.findViewWithTag("driver");
+        driver.setText(DriverManager.hasDriver(this) ? "Driver: " + DriverManager.driverLabel(this)
+            : "No driver yet. Import a Turnip zip for your Adreno chipset.");
+        boolean ready = game != null && DriverManager.hasDriver(this) && ElinRuntime.isInstalled(this);
         playButton.setEnabled(ready && !busy);
         folderButton.setEnabled(!busy);
-        status.setText(ElinRuntime.isInstalled(this) ? "" : "The compatibility runtime installs on first start (one-time, ~1 minute).");
+        driverButton.setEnabled(!busy);
+        String msg = "";
+        if (!ElinRuntime.isInstalled(this)) msg = "The compatibility runtime installs on first start (one-time, ~1 minute).";
+        status.setText(msg);
+    }
+
+    private void pickDriver() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/zip");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/octet-stream", "application/x-zip-compressed"});
+        try {
+            startActivityForResult(intent, REQUEST_PICK_DRIVER);
+        }
+        catch (android.content.ActivityNotFoundException e) {
+            status.setText("No file picker available.");
+        }
+    }
+
+    private void importDriver(Uri uri) {
+        busy = true;
+        refresh();
+        progress.setVisibility(View.VISIBLE);
+        status.setText("Checking driver…");
+        new Thread(() -> {
+            String error = null;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                DriverManager.importZip(this, in);
+            }
+            catch (Exception e) {
+                error = e.getMessage();
+            }
+            final String err = error;
+            runOnUiThread(() -> {
+                busy = false;
+                progress.setVisibility(View.GONE);
+                if (err != null) status.setText("Driver rejected: " + err);
+                refresh();
+                if (err == null && ElinRuntime.isInstalled(this)) installRuntime();
+            });
+        }, "DriverImport").start();
     }
 
     private void pickFolder() {
@@ -149,6 +203,10 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_PICK_DRIVER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) importDriver(data.getData());
+            return;
+        }
         if (requestCode != REQUEST_PICK_FOLDER || resultCode != RESULT_OK || data == null) return;
         Uri uri = data.getData();
         if (uri == null) return;
@@ -178,7 +236,7 @@ public class MainActivity extends AppCompatActivity {
         }
         ElinRuntime.setGameDir(this, dir);
         refresh();
-        if (!ElinRuntime.isInstalled(this)) installRuntime();
+        if (DriverManager.hasDriver(this) && !ElinRuntime.isInstalled(this)) installRuntime();
     }
 
     private void installRuntime() {

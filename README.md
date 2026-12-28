@@ -36,20 +36,23 @@ APKs are built only with GitHub Actions (`.github/workflows/build-apk.yml`). The
 2. trims the rootfs and packs one `runtime.txz` (`tools/build-runtime.py`);
 3. compiles the native libraries and the app, then `assembleRelease`.
 
-The repository **does not include a Vulkan driver**. Set the repository secret
-`ELIN_TURNIP_ZIP_B64` to the base64 of an AdrenoTools Turnip package (a zip with
-`libvulkan_freedreno.so` and `meta.json`) for your chipset. See `driver/README.md`.
+The repository **does not include a Vulkan driver**. The launcher asks for one on first start
+(an AdrenoTools Turnip package for your chipset). See `driver/README.md`.
 
 Locally (Linux x86_64) the same steps work if you have JDK 17, the Android SDK (platform 35,
 build-tools 34.0.0, NDK 24.0.8215888, cmake 3.22.1), `gcc-aarch64-linux-gnu`,
-`libasound2-dev`, `libx11-dev`, Python 3 with `zstandard`, and `ELIN_TURNIP_ZIP` set.
+`libasound2-dev`, `libx11-dev`, Python 3 with `zstandard`.
+
+Static checks that need no SDK: `python3 tools/check-api.py` (every Winlator API the launcher
+uses exists) and `python3 tools/check-repo.py` (no Diablo leftovers, no game files, resources resolve).
 
 ## Using the app
 
 1. Install the APK. Grant "All files access" when asked (the game folder lives in shared storage).
 2. Tap **Choose Elin folder** and select the folder that contains `Elin.exe`.
-3. The runtime installs once (about a minute; Wine prefix setup on the first launch adds a bit more).
-4. Tap **Play**.
+3. Tap **Choose graphics driver** and pick the Turnip zip for your Adreno chipset.
+4. The runtime installs once (about a minute; Wine prefix setup on the first launch adds a bit more).
+5. Tap **Play**.
 
 In game: tap = left click, long press = right click, drag = drag & drop, two-finger drag = move
 the pointer without clicking, pinch = mouse wheel (zoom). The **≡** button shows a menu with

@@ -35,10 +35,14 @@ done
 
 [ -s "$WINE" ] || bash "$REPO_DIR/tools/fetch-wine.sh"
 
-# The Adreno driver is not redistributed in this repository: it is supplied by the user.
-# Point ELIN_TURNIP_ZIP at an AdrenoTools package (libvulkan_freedreno.so + meta.json).
-TURNIP_ZIP="${ELIN_TURNIP_ZIP:-$REPO_DIR/driver/turnip.zip}"
-[ -s "$TURNIP_ZIP" ] || { echo "Adreno driver missing: $TURNIP_ZIP (set ELIN_TURNIP_ZIP)" >&2; exit 1; }
+# Optional: bake an Adreno driver into the runtime. The launcher can also import one at
+# runtime (file picker), which is the default: nothing is redistributed in the APK.
+TURNIP_ZIP="${ELIN_TURNIP_ZIP:-}"
+EXTRA_ARGS=()
+if [ -n "$TURNIP_ZIP" ]; then
+  [ -s "$TURNIP_ZIP" ] || { echo "ELIN_TURNIP_ZIP points to a missing file: $TURNIP_ZIP" >&2; exit 1; }
+  EXTRA_ARGS+=(--turnip-zip "$TURNIP_ZIP")
+fi
 
 ALSA_PLUGIN="$REPO_DIR/tools/alsa-plugin/module_pcm_android_aserver_elin.c"
 
@@ -50,12 +54,12 @@ if ! command -v aarch64-linux-gnu-gcc >/dev/null || [ ! -f /usr/include/alsa/aso
   fi
 fi
 
-key=$( { echo "$RUNTIME_VERSION"; echo "$PACKAGE"; echo "$SOURCES"; sha256sum "$WINE" "$TURNIP_ZIP" "$REPO_DIR/tools/build-runtime.py" "$REPO_DIR/tools/alsa-plugin/module_pcm_android_aserver_elin.c" | cut -d' ' -f1; } | sha256sum | cut -c1-16)
+key=$( { echo "$RUNTIME_VERSION"; echo "$PACKAGE"; echo "$SOURCES"; sha256sum "$WINE" "$REPO_DIR/tools/build-runtime.py" "$REPO_DIR/tools/alsa-plugin/module_pcm_android_aserver_elin.c" | cut -d' ' -f1; [ -z "$TURNIP_ZIP" ] || sha256sum "$TURNIP_ZIP" | cut -d' ' -f1; } | sha256sum | cut -c1-16)
 cached="$CACHE_DIR/runtime-$key.txz"
 if [ ! -s "$cached" ] || [ ! -s "$cached.info" ]; then
-  python3 -I "$REPO_DIR/tools/build-runtime.py" --winlator-assets "$SRC" --wine "$WINE" --turnip-zip "$TURNIP_ZIP" \
+  python3 -I "$REPO_DIR/tools/build-runtime.py" --winlator-assets "$SRC" --wine "$WINE" \
     --version "$RUNTIME_VERSION-$key" --out "$CACHE_DIR/runtime-build.txz" --alsa-plugin-src "$ALSA_PLUGIN" \
-    --package "$PACKAGE" --work "$CACHE_DIR/runtime-work"
+    --package "$PACKAGE" --work "$CACHE_DIR/runtime-work" "${EXTRA_ARGS[@]}"
   mv "$CACHE_DIR/runtime-info.txt" "$cached.info"
   mv "$CACHE_DIR/runtime-build.txz" "$cached"
 fi

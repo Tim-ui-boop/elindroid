@@ -282,7 +282,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--winlator-assets", required=True, help="dir holding the pinned Winlator 11.2 rootfs/box64/dxvk archives")
     ap.add_argument("--wine", required=True, help="wine-9.2-x86_64.txz (from tools/fetch-wine.sh)")
-    ap.add_argument("--turnip-zip", required=True, help="AdrenoTools Turnip package (zip with libvulkan_freedreno.so + meta.json)")
+    ap.add_argument("--turnip-zip", help="optional AdrenoTools Turnip package to bake in (zip with libvulkan_freedreno.so + meta.json); "
+                                           "when omitted the runtime ships without a driver and the app imports one")
     ap.add_argument("--out", required=True)
     ap.add_argument("--version", default="1", help="runtime version; the app reinstalls when it changes")
     ap.add_argument("--work", default=os.path.expanduser("~/.cache/elindroid/runtime-build"))
@@ -306,8 +307,9 @@ def main():
         "box64": os.path.join(a, "box64", "box64-0.4.4.tzst"),
         "dxvk": os.path.join(a, "dxwrapper", "dxvk-2.4.1.tzst"),
         "wine": args.wine,
-        "turnip_zip": args.turnip_zip,
     }
+    if args.turnip_zip:
+        inputs["turnip_zip"] = args.turnip_zip
     for key, path in inputs.items():
         if not os.path.isfile(path):
             sys.exit("missing input %s: %s" % (key, path))
@@ -339,7 +341,7 @@ def main():
     if not {"system32/d3d11.dll", "system32/dxgi.dll"} <= set(have_64):
         sys.exit("dxvk archive lacks the 64-bit d3d11.dll/dxgi.dll that Elin needs")
 
-    turnip = install_turnip(args, root)
+    turnip = install_turnip(args, root) if args.turnip_zip else None
 
     def wine(p):
         parts = p.split("/", 1)
@@ -358,8 +360,9 @@ def main():
         f.write(args.version + "\n")
     with open(os.path.join(meta, "sources.json"), "w") as f:
         json.dump({k: {"file": os.path.basename(v), "sha256": sha256(v)} for k, v in inputs.items()}, f, indent=2)
-    with open(os.path.join(meta, "turnip.json"), "w") as f:
-        json.dump(turnip, f, indent=2)
+    if turnip is not None:
+        with open(os.path.join(meta, "turnip.json"), "w") as f:
+            json.dump(turnip, f, indent=2)
 
     changed = rewrite_package(root)
     print("package path rewritten in %d files" % len(changed))

@@ -118,6 +118,10 @@ public final class ElinRuntime {
             throw new IOException("runtime extraction failed");
         }
         FileUtils.writeString(new File(root, MARKER), version + "\n");
+        if (DriverManager.hasDriver(context)) {
+            progress.update("Installing graphics driver…");
+            DriverManager.install(context);
+        }
         progress.update("Preparing Wine prefix… (first start takes a minute)");
         setupPrefix(context, progress);
     }
@@ -304,7 +308,7 @@ public final class ElinRuntime {
         return env;
     }
 
-    /** Called before each launch: fresh tmp dir and the drive letters (the game folder may have changed). */
+    /** Called before each launch: fresh tmp dir, the driver, and the drive letters. */
     public static void prepareSession(Context context) throws IOException {
         File root = rootDir(context);
         File tmp = new File(root, "tmp");
@@ -315,6 +319,7 @@ public final class ElinRuntime {
         config.mkdirs();
         new File(root, "home/xuser/.cache").mkdirs();
         FileUtils.writeString(new File(config, "dxvk.conf"), "d3d11.constantBufferRangeCheck = \"True\"\n");
+        if (!DriverManager.isInstalled(context)) DriverManager.install(context);
         refreshDrives(context);
     }
 }

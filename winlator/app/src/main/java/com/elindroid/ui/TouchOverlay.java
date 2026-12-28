@@ -102,7 +102,7 @@ public class TouchOverlay extends View {
                 int idx = event.findPointerIndex(activePointer);
                 if (idx < 0) return true;
                 float x = event.getX(idx), y = event.getY(idx);
-                if (!moved && android.util.MathUtils.hypot(x - downX, y - downY) > 8 * density) {
+                if (!moved && Math.hypot(x - downX, y - downY) > 8 * density) {
                     moved = true;
                     handler.removeCallbacks(longPress);
                 }

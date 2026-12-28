@@ -65,10 +65,6 @@ public class GuestScreen implements XServerHost {
         root.addView(loadingView, new FrameLayout.LayoutParams(-1, -1));
     }
 
-    public XServer getXServer() {
-        return xServer;
-    }
-
     public WinHandler getWinHandler() {
         return winHandler;
     }

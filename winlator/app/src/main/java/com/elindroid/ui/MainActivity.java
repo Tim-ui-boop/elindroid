@@ -63,10 +63,10 @@ public class MainActivity extends AppCompatActivity {
     private void requestStoragePermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
-                startActivity(new Intent(Intent.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
+                startActivity(new Intent(ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
             }
             catch (android.content.ActivityNotFoundException e) {
-                startActivity(new Intent(Intent.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                startActivity(new Intent(ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
             }
         }
         else ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.READ_EXTERNAL_STORAGE,

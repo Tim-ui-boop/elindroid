@@ -77,12 +77,17 @@ public final class DriverManager {
                     byte[] buf = new byte[8192];
                     int n;
                     while ((n = z.read(buf)) > 0) bo.write(buf, 0, n);
-                    org.json.JSONObject o = new org.json.JSONObject(bo.toString("UTF-8"));
-                    Meta m = new Meta();
-                    m.name = o.optString("name", "");
-                    m.driverVersion = o.optString("driverVersion", "");
-                    m.libraryName = o.optString("libraryName", LIB_NAME);
-                    return m;
+                    try {
+                        org.json.JSONObject o = new org.json.JSONObject(bo.toString("UTF-8"));
+                        Meta m = new Meta();
+                        m.name = o.optString("name", "");
+                        m.driverVersion = o.optString("driverVersion", "");
+                        m.libraryName = o.optString("libraryName", LIB_NAME);
+                        return m;
+                    }
+                    catch (org.json.JSONException ex) {
+                        return null;
+                    }
                 }
             }
         }

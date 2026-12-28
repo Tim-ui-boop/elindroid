@@ -90,9 +90,16 @@ public class GameActivity extends AppCompatActivity {
         File log = ElinRuntime.logFile(this, "elin.log");
         File game = ElinRuntime.gameDir(this);
         File eDrive = new File(ElinRuntime.prefixDir(this), "dosdevices/e:");
+        File cDrive = new File(ElinRuntime.prefixDir(this), "dosdevices/c:");
+        File sys32 = new File(ElinRuntime.prefixDir(this), "drive_c/windows/system32");
         try (java.io.FileWriter w = new java.io.FileWriter(log, false)) {
             w.write("[elindroid] gameDir=" + (game == null ? "null" : game.getAbsolutePath()) + "\n");
             w.write("[elindroid] e: exists=" + eDrive.exists() + " elin.exe=" + new File(eDrive, "Elin.exe").isFile() + "\n");
+            w.write("[elindroid] c: exists=" + cDrive.exists()
+                + " kernel32=" + new File(sys32, "kernel32.dll").exists()
+                + " winedevice=" + new File(sys32, "winedevice.exe").exists()
+                + " fex=" + new File(sys32, "libarm64ecfex.dll").exists() + "\n");
+            w.write("[elindroid] WINEDLLPATH=" + env.get("WINEDLLPATH") + "\n");
         }
         catch (Exception ignored) {}
         File workDir = (game != null && game.isDirectory()) ? game : ElinRuntime.rootDir(this);

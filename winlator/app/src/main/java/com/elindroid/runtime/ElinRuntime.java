@@ -25,7 +25,7 @@ public final class ElinRuntime {
     public static final String INFO_ASSET = "elindroid/runtime-info.txt";
     private static final String MARKER = ".elindroid/installed";
     private static final String PREFIX_MARKER = ".elindroid/prefix";
-    private static final String PREFIX_VERSION = "3";
+    private static final String PREFIX_VERSION = "4";
     public static final String GAME_EXE = "Elin.exe";
 
     public interface Progress {
@@ -181,8 +181,9 @@ public final class ElinRuntime {
         String bundled = bundledVersion(context);
         if (bundled == null) return false;
         String marker = readText(new File(rootDir(context), PREFIX_MARKER));
+        File prefix = prefixDir(context);
         return marker != null && marker.trim().equals(PREFIX_VERSION + "/" + bundled)
-            && new File(prefixDir(context), "system.reg").isFile();
+            && isPrefixValid(prefix);
     }
 
     /** Configures the pre-baked Wine prefix (or falls back to wineboot -i if missing). */
@@ -218,7 +219,9 @@ public final class ElinRuntime {
 
     private static boolean isPrefixValid(File prefix) {
         return new File(prefix, "system.reg").isFile()
-            && new File(prefix, "drive_c/windows/system32").isDirectory();
+            && new File(prefix, "drive_c/windows/system32").isDirectory()
+            && new File(prefix, "drive_c/windows/system32/kernel32.dll").exists()
+            && new File(prefix, "drive_c/windows/system32/winedevice.exe").exists();
     }
 
     private static int run(EnvVars env, File workDir, File log, int timeoutSeconds, String... command) throws IOException {
@@ -326,8 +329,8 @@ public final class ElinRuntime {
         File systemReg = new File(prefix, "system.reg");
         if (systemReg.isFile()) {
             try (WineRegistryEditor sys = new WineRegistryEditor(systemReg)) {
-                sys.setStringValue("Software\\Microsoft\\Wow64\\amd64", "", "libarm64ecfex.dll");
-                sys.setStringValue("Software\\Microsoft\\Wow64\\x86", "", "libwow64fex.dll");
+                sys.setStringValue("Software\\Microsoft\\Wow64\\amd64", null, "libarm64ecfex.dll");
+                sys.setStringValue("Software\\Microsoft\\Wow64\\x86", null, "libwow64fex.dll");
             }
             catch (Exception ignored) {}
         }
@@ -413,6 +416,7 @@ public final class ElinRuntime {
 
         // Proton / Wine 11.0-3 arm64ec settings.
         env.put("WINEPREFIX", root + "/home/xuser/.wine");
+        env.put("WINEDLLPATH", wineDir + "/lib/wine");
         env.put("WINE_NO_DUPLICATE_EXPLORER", "1");
         env.put("WINE_DISABLE_FULLSCREEN_HACK", "1");
         env.put("WINE_X11FORCEGLX", "1");
@@ -462,7 +466,7 @@ public final class ElinRuntime {
         else {
             env.put("DXVK_LOG_PATH", "Z:\\home\\xuser\\.config\\dxvk-logs");
         }
-        env.put("WINEDEBUG", "err+module,err+vulkan,err+winediag");
+        env.put("WINEDEBUG", "err+module,err+file,err+seh,err+vulkan,err+winediag");
         return env;
     }
 

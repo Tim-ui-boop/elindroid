@@ -409,6 +409,37 @@ def main():
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copyfile(src, dst)
 
+    # Symlink Proton's built-in Windows DLLs/EXEs into the pre-baked prefix so Wine can load
+    # kernel32.dll, winedevice.exe, explorer.exe, etc. when .update-timestamp is disabled.
+    # Relative symlinks keep the APK and extracted rootfs small while preserving FEX/DXVK copies.
+    if has_prefix_pack:
+        def link_wine_builtins(src_rel, dst_rel):
+            src_dir = os.path.join(root, src_rel)
+            dst_dir = os.path.join(root, dst_rel)
+            os.makedirs(dst_dir, exist_ok=True)
+            linked = 0
+            if not os.path.isdir(src_dir):
+                return 0
+            for name in os.listdir(src_dir):
+                if name.endswith((".a", ".def")) or name.startswith("._"):
+                    continue
+                src_path = os.path.join(src_dir, name)
+                if not os.path.isfile(src_path):
+                    continue
+                dst_path = os.path.join(dst_dir, name)
+                if os.path.lexists(dst_path):
+                    continue
+                target = os.path.relpath(src_path, dst_dir)
+                os.symlink(target, dst_path)
+                linked += 1
+            return linked
+
+        n64 = link_wine_builtins("opt/wine/lib/wine/aarch64-windows",
+                                 "home/xuser/.wine/drive_c/windows/system32")
+        n32 = link_wine_builtins("opt/wine/lib/wine/i386-windows",
+                                 "home/xuser/.wine/drive_c/windows/syswow64")
+        print("prefix builtins symlinked: system32=%d, syswow64=%d" % (n64, n32))
+
     # Check prefixPack fallback & ensure runtime also keeps a copy of .update-timestamp disabled.
     if has_prefix_pack:
         with open(os.path.join(prefix_stage, ".update-timestamp"), "w") as uf:
@@ -432,10 +463,19 @@ def main():
         "home/xuser/.wine/system.reg",
         "home/xuser/.wine/drive_c/windows/system32/libarm64ecfex.dll",
         "home/xuser/.wine/drive_c/windows/system32/d3d11.dll",
+        "home/xuser/.wine/drive_c/windows/system32/kernel32.dll",
+        "home/xuser/.wine/drive_c/windows/system32/kernelbase.dll",
+        "home/xuser/.wine/drive_c/windows/system32/ntdll.dll",
+        "home/xuser/.wine/drive_c/windows/system32/winedevice.exe",
+        "home/xuser/.wine/drive_c/windows/system32/explorer.exe",
+        "home/xuser/.wine/drive_c/windows/syswow64/kernel32.dll",
     ]
     missing = [r for r in required if not os.path.lexists(os.path.join(root, r))]
     if missing:
         sys.exit("missing required runtime files: " + ", ".join(missing))
+    broken_links = [r for r in required if os.path.islink(os.path.join(root, r)) and not os.path.exists(os.path.join(root, r))]
+    if broken_links:
+        sys.exit("broken required symlinks: " + ", ".join(broken_links))
 
     for audio_drv in ("winealsa.so", "winepulse.so"):
         p = os.path.join(root, "opt/wine/lib/wine/aarch64-unix", audio_drv)

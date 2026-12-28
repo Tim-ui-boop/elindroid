@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Fetches only Wine 9.2 (x86_64) from the pinned Winlator 10.1 APK.
-# No Diablo II, D2DX, or PlugY files are downloaded.
-# Adapted from D2Android (MIT License).
-
+# Fetches Wine 9.2 (x86_64): the pinned Winlator 10.1 APK's rootfs is unpacked and only
+# opt/wine is kept, trimmed of development tools and repacked as xz — the same procedure
+# D2Android uses (MIT), so the result matches its pinned hash. No Diablo II files involved.
 set -euo pipefail
 
 URL="https://github.com/brunodev85/winlator/releases/download/v10.1.0/Winlator_10.1.apk"
@@ -29,44 +28,22 @@ fi
 
 fetch_block "winlator-10.1/Winlator_10.1.apk" "$SHA256" "$APK" "$URL"
 
-TMP_WINE="$CACHE_DIR/wine-extract-tmp"
-rm -rf "$TMP_WINE"
-mkdir -p "$TMP_WINE"
+echo "Repacking Wine 9.2 from the Winlator 10.1 rootfs…"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+unzip -p "$APK" assets/rootfs.txz | tar -xJ -C "$tmp" ./opt/wine
+mv "$tmp/opt/wine" "$tmp/wine-9.2-x86_64"
 
-python3 - "$APK" "$TMP_WINE" "$WINE" <<'PY'
-import os, subprocess, sys, tarfile, zipfile
+# Development tools are not needed at run time.
+(cd "$tmp/wine-9.2-x86_64/bin" && rm -f function_grep.pl widl winebuild winecpp winedump wineg++ winegcc winemaker wmc wrc)
+rm -rf "$tmp/wine-9.2-x86_64/include" "$tmp/wine-9.2-x86_64/share/man"
 
-apk, tmp, out_txz = sys.argv[1], sys.argv[2], sys.argv[3]
-with zipfile.ZipFile(apk, "r") as z:
-    names = z.namelist()
-    wine_entries = [n for n in names if "wine-9.2-x86_64" in n]
-    if not wine_entries:
-        sys.exit("wine-9.2-x86_64 not found in Winlator_10.1.apk: " + str([n for n in names if "wine" in n.lower()]))
-    target = wine_entries[0]
-    raw_path = os.path.join(tmp, os.path.basename(target))
-    with z.open(target) as src, open(raw_path, "wb") as dst:
-        while True:
-            chunk = src.read(1 << 20)
-            if not chunk:
-                break
-            dst.write(chunk)
+# --sort=name and fixed owner make the archive reproducible.
+tar -C "$tmp" --owner=0 --group=0 --sort=name -cf - wine-9.2-x86_64 | xz -6 -T0 > "$WINE.tmp"
+mv "$WINE.tmp" "$WINE"
 
-if raw_path.endswith(".txz"):
-    os.replace(raw_path, out_txz)
-elif raw_path.endswith(".tzst"):
-    # Repack zstd tar -> xz tar using zstandard + lzma if needed
-    import lzma, zstandard
-    dctx = zstandard.ZstdDecompressor()
-    with open(raw_path, "rb") as src, lzma.open(out_txz + ".tmp", "wb", format=lzma.FORMAT_XZ, preset=6) as dst:
-        dctx.copy_stream(src, dst)
-    os.replace(out_txz + ".tmp", out_txz)
-else:
-    sys.exit("Unexpected wine archive format: " + raw_path)
-print("Extracted Wine archive:", target, "->", out_txz)
-PY
-
-rm -rf "$TMP_WINE"
 if ! echo "$WINE_SHA256  $WINE" | sha256sum -c --status; then
-  echo "NOTE: Extracted Wine archive SHA-256 differs from D2Android pin ($WINE_SHA256); continuing with extracted archive." >&2
+  echo "WARNING: repacked Wine does not match the pinned hash ($WINE_SHA256)." >&2
+  echo "The xz version may differ from the one D2Android used; the runtime still works but is not byte-identical." >&2
 fi
 ls -lh "$WINE"

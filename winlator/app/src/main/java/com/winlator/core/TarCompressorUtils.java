@@ -162,13 +162,17 @@ public abstract class TarCompressorUtils {
                     if (!file.isDirectory()) file.mkdirs();
                 }
                 else {
+                    File parent = file.getParentFile();
+                    if (parent != null && !parent.isDirectory()) parent.mkdirs();
                     if (entry.isSymbolicLink()) {
+                        if (file.exists() || FileUtils.isSymlink(file)) file.delete();
                         FileUtils.symlink(entry.getLinkName(), file.getAbsolutePath());
                     }
                     else {
                         try (BufferedOutputStream outStream = new BufferedOutputStream(new FileOutputStream(file), StreamUtils.BUFFER_SIZE)) {
                             if (!StreamUtils.copy(tar, outStream)) return false;
                         }
+                        if ((entry.getMode() & 0111) != 0) FileUtils.chmod(file, 0755);
                     }
                 }
 

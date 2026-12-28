@@ -96,7 +96,7 @@ public class GuestScreen implements XServerHost {
 
     private volatile boolean destroyed;
 
-    public void start(String[] command, EnvVars env, File outputFile, Callback<Integer> onEnded) {
+    public void start(String[] command, EnvVars env, File workDir, File outputFile, Callback<Integer> onEnded) {
         synchronized (this) {
             if (destroyed) return;
         }
@@ -107,7 +107,7 @@ public class GuestScreen implements XServerHost {
         newEnv.addComponent(new XServerComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.XSERVER_PATH)));
         newEnv.addComponent(new NetworkInfoUpdateComponent());
         newEnv.addComponent(new ALSAServerComponent(UnixSocketConfig.create(rootPath, UnixSocketConfig.ALSA_SERVER_PATH), new ALSAClient.Options()));
-        newEnv.addComponent(guest = new GuestComponent(rootDir, command, env, onEnded, outputFile));
+        newEnv.addComponent(guest = new GuestComponent(rootDir, workDir, command, env, onEnded, outputFile));
         synchronized (this) {
             if (destroyed) return;
             environment = newEnv;

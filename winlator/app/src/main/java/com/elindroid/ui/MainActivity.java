@@ -152,14 +152,14 @@ public class MainActivity extends AppCompatActivity {
         String msg = "";
         if (ElinRuntime.isInstalled(this)) {
             if (!ElinRuntime.isPrefixReady(this)) {
-                msg = "Wine prefix needs setup before first play.";
+                msg = "Proton prefix needs setup before first play.";
             }
             else if (game != null && DriverManager.hasDriver(this)) {
                 msg = "Ready to play.";
             }
         }
         else {
-            msg = "The compatibility runtime installs once game folder and driver are chosen (~1 minute).";
+            msg = "The bionic Proton runtime installs once game folder and driver are chosen (~1–2 minutes).";
         }
         status.setText(msg);
     }

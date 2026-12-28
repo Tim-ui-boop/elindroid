@@ -12,7 +12,7 @@ fetch_block() {
     cp "$BLOCKS_DIR/$rel" "$dest.tmp"
   elif [ -n "$url" ]; then
     echo "Downloading $url ..."
-    if ! curl -fL --retry 3 -o "$dest.tmp" "$url"; then
+    if ! curl -fL -A "Mozilla/5.0 (Linux; Android 14) ElinDroid/0.3" --retry 3 -o "$dest.tmp" "$url"; then
       echo "Download failed: $url" >&2
       echo "Check the network, or set ELIN_BLOCKS_DIR to a local cache directory with the pinned files." >&2
       rm -f "$dest.tmp"

@@ -36,10 +36,10 @@ jobs:
         with:
           packages: platforms;android-35 build-tools;34.0.0 ndk;24.0.8215888 cmake;3.22.1
 
-      - name: Install cross toolchain and Python deps
+      - name: Install build tools and Python deps
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q gcc-aarch64-linux-gnu libasound2-dev libx11-dev
+          sudo apt-get install -y -q curl xz-utils zstd llvm
           python3 -m pip install --break-system-packages zstandard
 
       - name: Static checks (no SDK needed)
@@ -48,7 +48,7 @@ jobs:
           python3 tools/check-api.py
           python3 tools/check-repo.py
 
-      - name: Build runtime (rootfs + Wine 9.2 + Box64 0.4.4 + DXVK 2.4.1, no driver)
+      - name: Build runtime (bionic imagefs + Proton 11.0-3 arm64ec + FEXCore + DXVK + wrapper)
         working-directory: tools
         run: |
           bash build-runtime.sh

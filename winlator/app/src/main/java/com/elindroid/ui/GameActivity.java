@@ -95,7 +95,8 @@ public class GameActivity extends AppCompatActivity {
             w.write("[elindroid] e: exists=" + eDrive.exists() + " elin.exe=" + new File(eDrive, "Elin.exe").isFile() + "\n");
         }
         catch (Exception ignored) {}
-        screen.start(command, env, log, status -> runOnUiThread(() -> {
+        File workDir = (game != null && game.isDirectory()) ? game : ElinRuntime.rootDir(this);
+        screen.start(command, env, workDir, log, status -> runOnUiThread(() -> {
             if (!isFinishing() && !isDestroyed()) {
                 Toast.makeText(this, "Elin exited (" + status + ")", Toast.LENGTH_SHORT).show();
                 finish();

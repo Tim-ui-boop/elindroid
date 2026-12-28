@@ -11,19 +11,21 @@ import com.winlator.xconnector.UnixSocketConfig;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Installs and configures the bundled runtime (rootfs + Wine 9.2 + Box64 + DXVK + Turnip).
- * Modelled on D2Android's D2Runtime (MIT), reduced to what a single-game launcher needs.
+ * Installs and configures the bundled bionic Proton runtime (imagefs_bionic + Proton 11.0-3 arm64ec
+ * + FEXCore + DXVK arm64ec + AdrenoTools Vulkan wrapper).
  */
 public final class ElinRuntime {
     public static final String ASSET = "elindroid/runtime.txz";
     public static final String INFO_ASSET = "elindroid/runtime-info.txt";
     private static final String MARKER = ".elindroid/installed";
     private static final String PREFIX_MARKER = ".elindroid/prefix";
-    private static final String PREFIX_VERSION = "1";
+    private static final String PREFIX_VERSION = "2";
     public static final String GAME_EXE = "Elin.exe";
 
     public interface Progress {
@@ -54,26 +56,26 @@ public final class ElinRuntime {
         return new File(dir, name);
     }
 
-    public static SharedPreferences prefs(Context context) {
+    private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences("elindroid", Context.MODE_PRIVATE);
     }
 
-    /** The imported game folder, or null. */
     public static File gameDir(Context context) {
-        String path = prefs(context).getString("game_dir", null);
-        File dir = path == null ? null : new File(path);
-        return dir != null && new File(dir, GAME_EXE).isFile() ? dir : null;
+        String path = prefs(context).getString("gameDir", null);
+        if (path == null) return null;
+        File dir = new File(path);
+        return new File(dir, GAME_EXE).isFile() ? dir : null;
     }
 
     public static void setGameDir(Context context, File dir) {
-        prefs(context).edit().putString("game_dir", dir == null ? null : dir.getAbsolutePath()).apply();
+        prefs(context).edit().putString("gameDir", dir.getAbsolutePath()).apply();
     }
 
     private static String info(Context context, String key) {
-        try (java.io.InputStream in = context.getAssets().open(INFO_ASSET);
-             java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(in))) {
+        try (java.io.BufferedReader in = new java.io.BufferedReader(
+            new java.io.InputStreamReader(context.getAssets().open(INFO_ASSET), "UTF-8"))) {
             String line;
-            while ((line = r.readLine()) != null) {
+            while ((line = in.readLine()) != null) {
                 if (line.startsWith(key + "=")) return line.substring(key.length() + 1).trim();
             }
         }
@@ -95,9 +97,11 @@ public final class ElinRuntime {
         String bundled = bundledVersion(context);
         if (bundled == null) return false;
         String installed = readText(new File(rootDir(context), MARKER));
+        File root = rootDir(context);
         return installed != null && installed.trim().equals(bundled)
-            && new File(rootDir(context), "usr/local/bin/box64").isFile()
-            && new File(rootDir(context), "opt/wine/bin/wine").isFile();
+            && new File(root, "opt/wine/bin/wine").isFile()
+            && new File(root, "usr/lib/libvulkan_wrapper.so").isFile()
+            && new File(root, "opt/elindroid/fex/libarm64ecfex.dll").isFile();
     }
 
     public static void install(final Context context, final Progress progress) throws IOException {
@@ -106,7 +110,11 @@ public final class ElinRuntime {
         final File root = rootDir(context);
         if (root.isDirectory()) {
             File[] entries = root.listFiles();
-            if (entries != null) for (File entry : entries) if (!entry.getName().equals("home")) FileUtils.delete(entry);
+            if (entries != null) {
+                for (File entry : entries) {
+                    if (!entry.getName().equals("home")) FileUtils.delete(entry);
+                }
+            }
         }
         else if (!root.mkdirs()) throw new IOException("cannot create " + root);
 
@@ -124,13 +132,30 @@ public final class ElinRuntime {
             int percent = (int) Math.min(100, done[0] * 100 / finalTotal);
             if (percent != lastPercent[0]) {
                 lastPercent[0] = percent;
-                progress.update("Extracting runtime… " + percent + "%");
+                progress.update("Extracting Proton runtime… " + percent + "%");
             }
             return file;
         });
-        if (!ok || !new File(root, "usr/local/bin/box64").isFile()) {
+        if (!ok || !new File(root, "opt/wine/bin/wine").isFile()
+            || !new File(root, "usr/lib/libvulkan_wrapper.so").isFile()) {
             throw new IOException("runtime extraction failed");
         }
+        // Ensure executables remain executable after extraction.
+        File wineBin = new File(root, "opt/wine/bin");
+        File[] bins = wineBin.listFiles();
+        if (bins != null) for (File b : bins) if (b.isFile()) FileUtils.chmod(b, 0755);
+        File winePreloader = new File(root, "opt/wine/lib/wine/aarch64-unix/wine-preloader");
+        if (winePreloader.isFile()) FileUtils.chmod(winePreloader, 0755);
+        // Ensure wine-preloader and unixlibs are executable.
+        File wineUnixDir = new File(root, "opt/wine/lib/wine/aarch64-unix");
+        File[] unixFiles = wineUnixDir.listFiles();
+        if (unixFiles != null) for (File u : unixFiles) if (u.isFile()) FileUtils.chmod(u, 0755);
+        File alsaPlugin = new File(root, "usr/lib/alsa-lib/libasound_module_pcm_android_aserver.so");
+        if (alsaPlugin.isFile()) FileUtils.chmod(alsaPlugin, 0755);
+        File usrLib = new File(root, "usr/lib");
+        File[] libs = usrLib.listFiles();
+        if (libs != null) for (File l : libs) if (l.isFile() && l.getName().contains(".so")) FileUtils.chmod(l, 0755);
+
         File marker = new File(root, MARKER);
         marker.getParentFile().mkdirs();
         FileUtils.writeString(marker, version + "\n");
@@ -138,7 +163,7 @@ public final class ElinRuntime {
             progress.update("Installing graphics driver…");
             DriverManager.install(context);
         }
-        progress.update("Preparing Wine prefix… (first start takes a minute)");
+        progress.update("Preparing Proton prefix… (first start takes a minute)");
         setupPrefix(context, progress);
     }
 
@@ -150,30 +175,49 @@ public final class ElinRuntime {
             && new File(prefixDir(context), "system.reg").isFile();
     }
 
-    /** Creates the Wine prefix on first run and configures it for DXVK + the ALSA audio path. */
+    /** Creates or refreshes the Wine prefix using Proton's prefixPack when available, else wineboot -i. */
     public static void setupPrefix(Context context, Progress progress) throws IOException {
         File root = rootDir(context);
         File prefix = prefixDir(context);
-        EnvVars env = guestEnv(context);
-        if (!new File(prefix, "system.reg").isFile()) {
+        if (!isPrefixValid(prefix)) {
             FileUtils.delete(prefix);
-            progress.update("Initialising Wine (wineboot)…");
-            env.put("WINEDLLOVERRIDES", "mscoree,mshtml=d");
-            env.remove("DISPLAY");
-            new File(root, "tmp/shm").mkdirs();
-            File log = logFile(context, "wineboot.log");
-            String box64 = root + "/usr/local/bin/box64";
-            int status = run(env, root, log, 600, box64, root + "/opt/wine/bin/wine", "wineboot", "-i");
-            run(env, root, null, 60, box64, root + "/opt/wine/bin/wineserver", "-w");
-            if (status != 0 || !new File(prefix, "system.reg").isFile()) {
-                throw new IOException("wineboot failed (status " + status + "), see logs/wineboot.log");
+            prefix.mkdirs();
+            File prefixPack = new File(root, "opt/elindroid/prefixPack.txz");
+            boolean unpacked = false;
+            if (prefixPack.isFile()) {
+                progress.update("Unpacking Proton prefix…");
+                unpacked = TarCompressorUtils.extract(TarCompressorUtils.Type.XZ, prefixPack, prefix);
+            }
+            if (!unpacked || !new File(prefix, "system.reg").isFile()) {
+                FileUtils.delete(prefix);
+                prefix.mkdirs();
+                progress.update("Initialising Proton (wineboot)…");
+                EnvVars env = guestEnv(context);
+                env.put("WINEDLLOVERRIDES", "mscoree,mshtml=d");
+                env.remove("DISPLAY");
+                new File(root, "tmp/shm").mkdirs();
+                new File(root, "usr/tmp").mkdirs();
+                File log = logFile(context, "wineboot.log");
+                String wine = root + "/opt/wine/bin/wine";
+                String wineserver = root + "/opt/wine/bin/wineserver";
+                int status = run(env, root, log, 600, wine, "wineboot", "-i");
+                run(env, root, null, 60, wineserver, "-w");
+                if (status != 0 || !new File(prefix, "system.reg").isFile()) {
+                    throw new IOException("wineboot failed (status " + status + "), see Download/ElinDroid/logs/wineboot.log");
+                }
             }
         }
-        progress.update("Configuring Wine…");
+        progress.update("Configuring Proton, FEXCore & DXVK…");
         configurePrefix(context);
+        // Pre-warm FEXCore/DXVK DLLs if the user upgraded an existing prefix.
         File marker = new File(root, PREFIX_MARKER);
         marker.getParentFile().mkdirs();
         FileUtils.writeString(marker, PREFIX_VERSION + "/" + bundledVersion(context) + "\n");
+    }
+
+    private static boolean isPrefixValid(File prefix) {
+        return new File(prefix, "system.reg").isFile()
+            && new File(prefix, "drive_c/windows/system32").isDirectory();
     }
 
     private static int run(EnvVars env, File workDir, File log, int timeoutSeconds, String... command) throws IOException {
@@ -207,43 +251,78 @@ public final class ElinRuntime {
         File root = rootDir(context);
         File prefix = prefixDir(context);
         File windows = new File(prefix, "drive_c/windows");
+        File sys32 = new File(windows, "system32");
+        File syswow64 = new File(windows, "syswow64");
+        sys32.mkdirs();
+        syswow64.mkdirs();
+
+        // Ensure proton/ntsync shm files from older layouts don't linger.
+        File shm = new File(root, "tmp/shm");
+        if (shm.isDirectory()) FileUtils.clear(shm);
 
         refreshDrives(context);
 
-        // DXVK: 64-bit for the game, 32-bit for helpers.
-        File dxvk = new File(root, "opt/elindroid/dxvk");
-        for (String dll : new String[]{"d3d11", "dxgi", "d3d10core"}) {
-            File f = new File(dxvk, "system32/" + dll + ".dll");
-            if (f.isFile()) copyFile(f, new File(windows, "system32/" + dll + ".dll"));
-            File f32 = new File(dxvk, "syswow64/" + dll + ".dll");
-            if (f32.isFile()) copyFile(f32, new File(windows, "syswow64/" + dll + ".dll"));
+        // FEXCore arm64ec emulator DLLs.
+        File fexDir = new File(root, "opt/elindroid/fex");
+        for (String dll : new String[]{"libarm64ecfex.dll", "libwow64fex.dll"}) {
+            File f = new File(fexDir, dll);
+            if (!f.isFile()) throw new IOException("runtime is missing " + dll);
+            copyFile(f, new File(sys32, dll));
         }
 
-        File winhandler = new File(root, "opt/elindroid/winhandler.exe");
-        if (!winhandler.isFile()) throw new IOException("runtime is missing winhandler.exe");
-        copyFile(winhandler, new File(windows, "winhandler.exe"));
+        // DXVK arm64ec: 64-bit for Elin, 32-bit for helpers.
+        File dxvk = new File(root, "opt/elindroid/dxvk");
+        for (String dll : new String[]{"d3d11", "dxgi", "d3d10core", "d3d9", "d3d8"}) {
+            File f = new File(dxvk, "system32/" + dll + ".dll");
+            if (f.isFile()) copyFile(f, new File(sys32, dll + ".dll"));
+            File f32 = new File(dxvk, "syswow64/" + dll + ".dll");
+            if (f32.isFile()) copyFile(f32, new File(syswow64, dll + ".dll"));
+        }
 
         FileUtils.writeString(new File(prefix, ".update-timestamp"), "disable\n");
 
-        File[] userFiles = new File(prefix, "drive_c/users/xuser").listFiles();
-        if (userFiles != null) {
-            for (File file : userFiles) {
-                if (FileUtils.isSymlink(file)) {
-                    file.delete();
-                    file.mkdirs();
+        File[] userDirs = new File(prefix, "drive_c/users").listFiles();
+        if (userDirs != null) {
+            for (File u : userDirs) {
+                if (!u.isDirectory()) continue;
+                File[] entries = u.listFiles();
+                if (entries != null) {
+                    for (File file : entries) {
+                        if (FileUtils.isSymlink(file)) {
+                            file.delete();
+                            file.mkdirs();
+                        }
+                    }
                 }
             }
         }
 
-        try (WineRegistryEditor user = new WineRegistryEditor(new File(prefix, "user.reg"))) {
-            for (String dll : new String[]{"d3d11", "dxgi", "d3d10core"}) {
-                user.setStringValue("Software\\Wine\\DllOverrides", dll, "native,builtin");
+        File userReg = new File(prefix, "user.reg");
+        if (userReg.isFile()) {
+            try (WineRegistryEditor user = new WineRegistryEditor(userReg)) {
+                for (String dll : new String[]{"d3d11", "dxgi", "d3d10core", "d3d9", "d3d8"}) {
+                    user.setStringValue("Software\\Wine\\DllOverrides", dll, "native,builtin");
+                }
+                user.setStringValue("Software\\Wine\\DllOverrides", "dsound", "builtin");
+                user.setStringValue("Software\\Wine\\Drivers", "Audio", "alsa");
+                user.setStringValue("Software\\Wine\\Drivers", "Graphics", "x11");
+                user.setStringValue("Software\\Wine\\X11 Driver", "Decorated", "N");
+                user.setDwordValue("Software\\Wine\\X11 Driver", "ScreenDepth", 32);
+                user.setStringValue("Software\\Wine\\DllOverrides", "libarm64ecfex", "native,builtin");
+                user.setStringValue("Software\\Wine\\DllOverrides", "libwow64fex", "native,builtin");
             }
-            user.setStringValue("Software\\Wine\\DllOverrides", "dsound", "builtin");
-            user.setStringValue("Software\\Wine\\Drivers", "Audio", "alsa");
-            user.setStringValue("Software\\Wine\\Drivers", "Graphics", "x11");
-            user.setStringValue("Software\\Wine\\X11 Driver", "Decorated", "N");
-            user.setDwordValue("Software\\Wine\\X11 Driver", "ScreenDepth", 32);
+            catch (Exception ignored) {}
+        }
+
+        // Note: Wine 11 reads the ARM64EC/WoW64 emulator DLL name from HODLL /
+        // Software\Microsoft\Wow64\amd64|x86 (standard Windows ARM64EC contract).
+        File systemReg = new File(prefix, "system.reg");
+        if (systemReg.isFile()) {
+            try (WineRegistryEditor sys = new WineRegistryEditor(systemReg)) {
+                sys.setStringValue("Software\\Microsoft\\Wow64\\amd64", "", "libarm64ecfex.dll");
+                sys.setStringValue("Software\\Microsoft\\Wow64\\x86", "", "libwow64fex.dll");
+            }
+            catch (Exception ignored) {}
         }
     }
 
@@ -275,13 +354,10 @@ public final class ElinRuntime {
     }
 
     public static String[] guestCommand(String screenSize, String dosDir, String program, String... args) {
-        java.util.List<String> cmd = new java.util.ArrayList<>();
+        List<String> cmd = new ArrayList<>();
         cmd.add("wine");
         cmd.add("explorer");
         cmd.add("/desktop=nogui," + screenSize);
-        cmd.add("C:\\windows\\winhandler.exe");
-        cmd.add("/dir");
-        cmd.add(dosDir);
         cmd.add(program);
         if (args != null) {
             for (String arg : args) {
@@ -291,53 +367,81 @@ public final class ElinRuntime {
         return cmd.toArray(new String[0]);
     }
 
-    /** Environment for the Box64 → Wine process. Tuned for a Unity game. */
+    /** Environment for bionic Proton 11.0-3 (arm64ec) + FEXCore + AdrenoTools Vulkan wrapper. */
     public static EnvVars guestEnv(Context context) {
         String root = rootDir(context).getPath();
+        String wineDir = root + "/opt/wine";
+        String driverPath = DriverManager.driverDir(context).getPath() + "/";
+        String driverName = DriverManager.driverLibraryName(context);
         EnvVars env = new EnvVars();
 
         env.put("HOME", root + "/home/xuser");
         env.put("USER", "xuser");
-        env.put("TMPDIR", root + "/tmp");
+        env.put("TMPDIR", root + "/usr/tmp");
         env.put("DISPLAY", ":0");
-        env.put("LC_ALL", "en_US.UTF-8");
-        env.put("PATH", root + "/opt/wine/bin:" + root + "/usr/local/bin:" + root + "/usr/bin");
-        env.put("LD_LIBRARY_PATH", root + "/usr/lib:" + root + "/usr/lib/aarch64-linux-gnu:" + root + "/usr/lib/x86_64-linux-gnu");
+        env.put("LC_ALL", "C.UTF-8");
+        env.put("PREFIX", root + "/usr");
+        env.put("PATH", wineDir + "/bin:" + root + "/usr/bin:/system/bin");
+        env.put("LD_LIBRARY_PATH", root + "/usr/lib:/system/lib64:" + wineDir + "/lib");
 
+        // Preload libandroid-sysvshm.so so X11 MIT-SHM works across bionic processes.
+        File sysvShm = new File(root, "usr/lib/libandroid-sysvshm.so");
+        if (sysvShm.isFile()) {
+            env.put("LD_PRELOAD", sysvShm.getPath());
+        }
+
+        // X11 / SysVSHM / ALSA IPC sockets.
         env.put("ANDROID_SYSVSHM_SERVER", root + UnixSocketConfig.SYSVSHM_SERVER_PATH);
         env.put("ANDROID_ALSA_SERVER", root + UnixSocketConfig.ALSA_SERVER_PATH);
         env.put("ANDROID_ASERVER_USE_SHM", "true");
-        env.put("ALSA_CONFIG_PATH", root + "/opt/elindroid/alsa.conf");
+        env.put("ALSA_CONFIG_PATH", root + "/usr/share/alsa/alsa.conf:" + root + "/usr/etc/alsa/conf.d/android_aserver.conf");
+        env.put("ALSA_PLUGIN_DIR", root + "/usr/lib/alsa-lib");
 
-        // Box64: Unity games need the real x87 behaviour and strong memory emulation.
-        env.put("BOX64_LD_LIBRARY_PATH", root + "/lib/x86_64-linux-gnu");
-        env.put("BOX64_NOBANNER", "1");
-        env.put("BOX64_DYNAREC", "1");
-        env.put("BOX64_DYNAREC_SAFEFLAGS", "2");
-        env.put("BOX64_DYNAREC_FASTNAN", "0");
-        env.put("BOX64_DYNAREC_FASTROUND", "0");
-        env.put("BOX64_DYNAREC_X87DOUBLE", "1");
-        env.put("BOX64_DYNAREC_BIGBLOCK", "0");
-        env.put("BOX64_DYNAREC_STRONGMEM", "2");
-        env.put("BOX64_DYNAREC_WAIT", "1");
-        env.put("BOX64_IGNOREGLOBALS", "0");
-        env.put("BOX64_DLLMAP", "");
-        env.put("BOX64_MMAP32BIT", "1");
-        env.put("BOX64_JITGDB", "0");
-        env.put("BOX64_UNITYPLAYER", "1");
-        env.put("BOX64_EXIT", "0");
-        env.put("BOX64_SSE_FLUSHTO0", "0");
-        env.put("BOX64_X87_DOUBLE80", "1");
-        env.put("BOX64_DLSYM_ERROR", "0");
+        // Fonts, XDG, and TLS certs (Android 14 APEX cert store isn't scanned by Wine).
+        env.put("FONTCONFIG_PATH", root + "/usr/etc/fonts");
+        env.put("XDG_DATA_DIRS", root + "/usr/share");
+        env.put("XDG_CONFIG_DIRS", root + "/usr/etc/xdg");
+        env.put("SSL_CERT_DIR", root + "/usr/etc/tls/certs");
+        env.put("WINE_ADDITIONAL_CERTS_DIR", root + "/usr/etc/tls/cert.pem");
 
-        // Vulkan / Turnip
-        env.put("VK_ICD_FILENAMES", root + "/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json");
-        env.put("VK_DRIVER_FILES", root + "/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json");
+        // Proton / Wine 11.0-3 arm64ec settings.
+        env.put("WINEPREFIX", root + "/home/xuser/.wine");
+        env.put("WINE_NO_DUPLICATE_EXPLORER", "1");
+        env.put("WINE_DISABLE_FULLSCREEN_HACK", "1");
+        env.put("WINE_X11FORCEGLX", "1");
+        env.put("WINE_GST_NO_GL", "1");
+        env.put("WINE_NEW_NDIS", "1");
+        env.put("WINEVMEMMAXSIZE", "100");
+        // Force userspace ntsync-android backend (SM6450 Android 14 kernels lack /dev/ntsync).
+        env.put("PROTON_NO_KERNEL_NTSYNC", "1");
+
+        // Also tell Proton/Wine which ARM64EC/WoW64 emulator DLLs to load.
+        env.put("HODLL", "libarm64ecfex.dll");
+        env.put("HODLL64", "libarm64ecfex.dll");
+
+        // FEXCore tuning for Unity/Mono games.
+        env.put("FEX_TSOENABLED", "1");
+        env.put("FEX_HALFBARRIERTSOENABLED", "1");
+        env.put("FEX_VECTORTSOENABLED", "0");
+        env.put("FEX_MEMCPYSETTSOENABLED", "0");
+        env.put("FEX_X87REDUCEDPRECISION", "0");
+        env.put("FEX_MULTIBLOCK", "1");
+        env.put("FEX_MAXINST", "5000");
+        env.put("FEX_SMALLTSCSCALE", "1");
+        env.put("FEX_SMCCHECKS", "mtrack");
+        env.put("FEX_VOLATILEMETADATA", "1");
+        env.put("FEX_MONOHACKS", "1");
+
+        // Bionic Vulkan wrapper + AdrenoTools Turnip driver.
+        String wrapperIcd = root + "/usr/share/vulkan/icd.d/wrapper_icd.aarch64.json";
+        env.put("VK_ICD_FILENAMES", wrapperIcd);
+        env.put("VK_DRIVER_FILES", wrapperIcd);
+        env.put("VK_LAYER_PATH", root + "/usr/share/vulkan/implicit_layer.d");
+        env.put("ADRENOTOOLS_DRIVER_PATH", driverPath);
+        env.put("ADRENOTOOLS_HOOKS_PATH", root + "/usr/lib");
+        env.put("ADRENOTOOLS_DRIVER_NAME", driverName);
         env.put("MESA_VK_WSI_PRESENT_MODE", "mailbox");
-        env.put("MESA_VK_WSI_NATIVE_MEM_IMPORTED", "1");
         env.put("TU_DEBUG", "noconform");
-        env.put("vblank_mode", "0");
-        env.put("MESA_GL_VERSION_OVERRIDE", "4.6");
 
         // DXVK
         env.put("DXVK_LOG_LEVEL", "warn");
@@ -352,17 +456,19 @@ public final class ElinRuntime {
             env.put("DXVK_LOG_PATH", "Z:\\home\\xuser\\.config\\dxvk-logs");
         }
         env.put("WINEDEBUG", "err+module,err+vulkan,err+winediag");
-        env.put("WINEPREFIX", root + "/home/xuser/.wine");
         return env;
     }
 
-    /** Called before each launch: fresh tmp dir, the driver, and the drive letters. */
+    /** Called before each launch: fresh tmp dir, driver check, drive letters, and FEX/DXVK DLLs. */
     public static void prepareSession(Context context) throws IOException {
         File root = rootDir(context);
         File tmp = new File(root, "tmp");
         FileUtils.clear(tmp);
         tmp.mkdirs();
         new File(tmp, "shm").mkdirs();
+        File usrTmp = new File(root, "usr/tmp");
+        FileUtils.clear(usrTmp);
+        usrTmp.mkdirs();
         File config = new File(root, "home/xuser/.config");
         config.mkdirs();
         new File(root, "home/xuser/.cache").mkdirs();

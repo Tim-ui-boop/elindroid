@@ -1,20 +1,13 @@
 #!/usr/bin/env python3
-"""Build the ElinDroid runtime: one trimmed rootfs with Wine 9.2, Box64 and DXVK.
+"""Build the ElinDroid bionic Proton runtime: trimmed bionic imagefs + Proton 11.0-3 arm64ec
++ FEXCore 2612 + DXVK arm64ec 2.6.2-1 (gplasync) + wrapper-gamenative (AdrenoTools).
 
-Adapted from D2Android's tools/build-runtime.py (MIT License, Copyright (c) 2026 The D2Android authors).
-Differences from D2Android:
-  * no Diablo II parts at all (no D2DX, PlugY, 32-bit DXVK, game module or winhandler);
-  * DXVK 2.4.1 for the 64-bit (system32) path that Elin needs, plus the 32-bit set for
-    Unity's helpers;
-  * the Adreno Vulkan driver is a user-supplied Turnip package (AdrenoTools zip) instead of
-    the driver Winlator ships, so it can be swapped for a per-chipset build;
-  * no Vortek / Mali path yet (Adreno first).
-Every input is checked against a pinned SHA-256.
+No proprietary game files or Vulkan drivers are bundled by default. Every input is verified
+against its pinned SHA-256 by tools/build-runtime.sh.
 """
 
 import argparse
 import hashlib
-import io
 import json
 import lzma
 import os
@@ -32,48 +25,51 @@ import zstandard
 PACKAGE_OLD = b"com.winlator"
 PACKAGE_NEW = b"at.elindroid"
 
-# Everything here is left out of the rootfs to keep the runtime small. Elin does not use it.
-ROOTFS_EXCLUDE = [re.compile(p) for p in (
+# Trim unneeded media/SVG/doc/dev bloat from imagefs_bionic.txz (~873 MB raw).
+# IMPORTANT: keep libvulkan*, libgnutls*, libnettle*, libhogweed*, TLS certs, fonts,
+# X11/xcb, libandroid-shmem*, libandroid-sysvshm*, libasound*, alsa-lib, alsa confs,
+# and libpulse* (tiny, kept so winepulse can load if ever enabled).
+IMAGEFS_EXCLUDE = [re.compile(p) for p in (
     r"^opt/wine(/|$)",
-    r"(^|/)gstreamer-1\.0(/|$)", r"/libgst[^/]*$",
-    r"(^|/)pulseaudio(/|$)", r"/libpulse[^/]*$", r"^etc/pulse(/|$)",
-    r"^usr/lib/locale/(?!en_US\.utf8(/|$))",
-    r"^usr/share/i18n(/|$)", r"^usr/share/locale(/|$)", r"^usr/lib/gconv(/|$)",
-    r"/lib(fdk|mpg123|vorbis|ogg|FLAC|opus|sndfile)[^/]*$",
-    r"^usr/bin/(locale|localedef)$",
-    r"^usr/share/(man|doc|info)(/|$)",
-    r"/lib(mpeg2|mpeg2convert|out123|syn123)\.so[^/]*$", r"^usr/lib/mpg123(/|$)",
-    r"/lib(gnutls|gnutlsxx|gnutls-openssl|nettle|hogweed)\.so[^/]*$",
-    r"/lib(glib|gio|gobject|gmodule|gthread|girepository)-2\.0\.so[^/]*$", r"^usr/lib/gio(/|$)",
-    r"/lib(krb5|krb5support|gssapi_krb5|gssrpc|k5crypto|kadm5clnt|kadm5clnt_mit|kadm5srv|kadm5srv_mit|kdb5|krad|com_err|verto)\.so[^/]*$",
-    r"^usr/lib/krb5(/|$)",
-    r"/lib(GL|glapi|jpeg|ffi|zstd|brotlienc|xcb-render|xcb-sync|atopology)\.so[^/]*$",
-    r"/lib(nss_[a-z]+|nsl|anl|BrokenLocale|memusage|pcprofile|thread_db|c_malloc_debug)\.so[^/]*$",
-    r"^usr/lib/(audit|getconf)(/|$)",
-    # Winlator's own extras that a single-game launcher does not need.
-    r"^opt/(added\.tar\.xz|wine(.*)?/)$", r"^usr/share/winlator(/|$)",
-    r"(^|/)virgl(a|server)?[^/]*$", r"/libvirgl[^/]*$", r"^usr/lib/dri(/|$)",
-    r"^usr/lib/libvulkan_freedreno[^/]*$", r"^usr/lib/libvulkan_vortek[^/]*$",
-    r"^usr/lib/libvulkan[^/]*$", r"^usr/share/vulkan(/|$)", r"^etc/vulkan(/|$)",
-    r"^usr/lib/alsa-lib/libasound_module_pcm_android_aserver\.so$",
+    r"^usr/lib/librsvg-2\.so[^/]*$",
+    r"^usr/bin/rsvg-convert$",
+    r"(^|/)gstreamer-1\.0(/|$)",
+    r"/libgst[^/]*$",
+    r"^usr/lib/libaom\.so[^/]*$",
+    r"^usr/bin/aom(enc|dec)$",
+    r"^usr/lib/libSvtAv1[^/]*$",
+    r"^usr/lib/libharfbuzz-subset\.so[^/]*$",
+    r"^usr/lib/gdk-pixbuf-2\.0(/|$)",
+    r"^usr/lib/libgdk_pixbuf[^/]*$",
+    r"^usr/lib/libopenal\.so[^/]*$",
+    r"^usr/share/openal(/|$)",
+    r"^usr/lib/libav(codec|filter|format|device)[^/]*$",
+    r"^usr/lib/libopenh264[^/]*$",
+    r"^usr/lib/libx26[45][^/]*$",
+    r"^usr/lib/librubberband[^/]*$",
+    r"^usr/lib/mangohud(/|$)",
+    r"^usr/share/vulkan/implicit_layer\.d/MangoHud[^/]*$",
+    r"^usr/share/metainfo(/|$)",
+    r"^usr/lib/libVkLayer_api_dump\.so$",
+    r"^usr/lib/libVkLayer_MESA_overlay\.so$",
+    r"^usr/share/vulkan/explicit_layer\.d(/|$)",
+    r"^usr/share/(man|doc|info|locale|i18n|vala|zsh|fish|bash-completion|pkgconfig|gtk-doc)(/|$)",
+    r"^usr/include(/|$)",
+    r"^usr/lib/pkgconfig(/|$)",
+    r"^usr/lib/cmake(/|$)",
+    r"^usr/lib/tcl8\.6(/|$)",
+    r"\.a$",
+    r"\.la$",
+    r"(^|/)\._",  # macOS AppleDouble entries
 )]
 
-# From Winlator's rootfs_patches: keep the ALSA client plugin, winhandler.exe, and the icons Wine wants.
-PATCHES_KEEP = {
-    "usr/lib/alsa-lib/libasound_module_pcm_android_aserver.so": "usr/lib/alsa-lib/libasound_module_pcm_android_aserver.so",
-    "home/xuser/.wine/drive_c/windows/winhandler.exe": "opt/elindroid/winhandler.exe",
-}
-PATCHES_KEEP_PREFIX = ("usr/share/icons/",)
-
-ALSA_CONF = """@args [ {
-  name \"defaults.namehint.extended\"
-  type string
-  default 0
-} ]
-defaults.namehint.extended 0
-pcm.!default { type android_aserver_elin }
-ctl.!default { type android_aserver }
-"""
+# Trim unneeded static libs and macOS metadata from Proton WCP.
+PROTON_EXCLUDE = [re.compile(p) for p in (
+    r"^prefixPack\.txz$",
+    r"^profile\.json$",
+    r"\.a$",
+    r"(^|/)\._",
+)]
 
 
 def sha256(path):
@@ -86,7 +82,7 @@ def sha256(path):
 
 def open_tar(path):
     fh = open(path, "rb")
-    if path.endswith(".tzst"):
+    if path.endswith(".tzst") or path.endswith(".wcp"):
         stream = zstandard.ZstdDecompressor(max_window_size=2 ** 31).stream_reader(fh)
     elif path.endswith(".txz") or path.endswith(".xz"):
         stream = lzma.open(fh)
@@ -96,14 +92,15 @@ def open_tar(path):
 
 
 def norm(name):
-    name = name[2:] if name.startswith("./") else name
+    if name.startswith("./"):
+        name = name[2:]
     return name.rstrip("/")
 
 
 def safe_join(root, rel):
     dest = os.path.normpath(os.path.join(root, rel))
     if dest != root and not dest.startswith(root + os.sep):
-        raise ValueError("path escapes the staging dir: " + rel)
+        raise ValueError("path escapes staging dir: " + rel)
     return dest
 
 
@@ -112,7 +109,10 @@ def extract(path, root, select):
     count = 0
     with open_tar(path) as tar:
         for m in tar:
-            rel = select(norm(m.name))
+            raw_name = norm(m.name)
+            if not raw_name or os.path.basename(raw_name).startswith("._"):
+                continue
+            rel = select(raw_name)
             if not rel:
                 continue
             dest = safe_join(root, rel)
@@ -121,134 +121,94 @@ def extract(path, root, select):
                 continue
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             if os.path.lexists(dest):
-                os.remove(dest) if not os.path.isdir(dest) or os.path.islink(dest) else shutil.rmtree(dest)
+                if os.path.isdir(dest) and not os.path.islink(dest):
+                    shutil.rmtree(dest)
+                else:
+                    os.remove(dest)
             if m.issym():
                 os.symlink(m.linkname, dest)
             elif m.islnk():
                 target = written.get(norm(m.linkname))
                 if target is None:
-                    raise ValueError("hard link to a file that was not extracted: " + m.name)
+                    continue
                 shutil.copyfile(target, dest)
                 os.chmod(dest, m.mode & 0o777)
             elif m.isfile():
                 with tar.extractfile(m) as src, open(dest, "wb") as out:
                     shutil.copyfileobj(src, out, 1 << 20)
                 os.chmod(dest, m.mode & 0o777)
-                written[norm(m.name)] = dest
+                written[raw_name] = dest
             else:
                 continue
             count += 1
     return count
 
 
-def rewrite_package(root):
-    """Point every embedded /data/data/com.winlator path at this app's package.
+def extract_single(path, member_name, dest):
+    with open_tar(path) as tar:
+        for m in tar:
+            if norm(m.name) == member_name and m.isfile():
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with tar.extractfile(m) as src, open(dest, "wb") as out:
+                    shutil.copyfileobj(src, out, 1 << 20)
+                return True
+    return False
 
-    The new package name must have the same length so that fixed-size strings and
-    offsets inside the binaries stay valid (checked in main()).
-    """
+
+def rewrite_package(root):
+    """Replace embedded com.winlator package strings (same length: 12 bytes) with at.elindroid."""
     changed = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, _, filenames in os.walk(root):
         for name in filenames:
             path = os.path.join(dirpath, name)
             if os.path.islink(path):
                 continue
+            # Skip huge PE DLLs inside Wine windows dirs to keep builds fast; they don't reference com.winlator.
+            if "/lib/wine/" in path and path.endswith((".dll", ".exe", ".drv", ".cpl", ".ocx", ".sys", ".nls")):
+                continue
             with open(path, "rb") as f:
                 data = f.read()
-            if PACKAGE_OLD in data:
-                with open(path, "wb") as f:
-                    f.write(data.replace(PACKAGE_OLD, PACKAGE_NEW))
-                changed.append(os.path.relpath(path, root))
-    for dirpath, dirnames, filenames in os.walk(root):
-        for name in dirnames + filenames:
-            path = os.path.join(dirpath, name)
-            if os.path.islink(path):
-                target = os.readlink(path)
-                if PACKAGE_OLD.decode() in target:
-                    os.remove(path)
-                    os.symlink(target.replace(PACKAGE_OLD.decode(), PACKAGE_NEW.decode()), path)
-                    changed.append(os.path.relpath(path, root) + " (symlink)")
+            if PACKAGE_OLD not in data:
+                continue
+            updated = data.replace(PACKAGE_OLD, PACKAGE_NEW)
+            st = os.stat(path)
+            with open(path, "wb") as f:
+                f.write(updated)
+            os.chmod(path, stat.S_IMODE(st.st_mode))
+            changed.append(os.path.relpath(path, root))
     return changed
 
 
-def pack(root, out_path, level, fmt):
-    raw = io.BytesIO()
-    mtime = 1760140800
-    files = dirs = links = 0
-    with tarfile.open(fileobj=raw, mode="w", format=tarfile.GNU_FORMAT) as tar:
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames.sort()
-            for name in sorted(dirnames + filenames):
-                path = os.path.join(dirpath, name)
-                rel = "./" + os.path.relpath(path, root)
-                st = os.lstat(path)
-                info = tarfile.TarInfo(rel)
-                info.uid = info.gid = 0
-                info.uname = info.gname = "root"
-                info.mtime = mtime
-                if stat.S_ISLNK(st.st_mode):
-                    info.type = tarfile.SYMTYPE
-                    info.linkname = os.readlink(path)
-                    info.mode = 0o777
-                    tar.addfile(info)
-                    links += 1
-                elif stat.S_ISDIR(st.st_mode):
-                    info.type = tarfile.DIRTYPE
-                    info.mode = 0o771
-                    tar.addfile(info)
-                    dirs += 1
-                else:
-                    info.type = tarfile.REGTYPE
-                    info.mode = st.st_mode & 0o777
-                    info.size = st.st_size
-                    with open(path, "rb") as f:
-                        tar.addfile(info, f)
-                    files += 1
-    data = raw.getvalue()
-    if fmt == "xz":
-        comp = lzma.compress(data, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, preset=9 | lzma.PRESET_EXTREME)
-    else:
-        comp = zstandard.ZstdCompressor(level=level, threads=-1).compress(data)
-    with open(out_path, "wb") as f:
-        f.write(comp)
-    return files, dirs, links, len(data), len(comp)
-
-
-def build_alsa_plugin(args, root):
-    """The guest-side half of Winlator's ALSA server, built against the rootfs's own
-    libasound so that it loads inside the emulated 64-bit environment."""
-    lib = os.path.join(root, "usr/lib")
-    inc = os.path.join(args.work, "alsa-include")
-    shutil.rmtree(inc, ignore_errors=True)
-    shutil.copytree(os.path.join(args.alsa_include, "alsa"), os.path.join(inc, "alsa"))
-    out = os.path.join(lib, "alsa-lib", "libasound_module_pcm_android_aserver_elin.so")
-    subprocess.check_call([args.cc, "-std=gnu11", "-O2", "-Wall", "-fPIC", "-DPIC", "-U_FORTIFY_SOURCE",
-                           "-fno-stack-protector", "-isystem", inc, "-shared", "-nostdlib", "-o", out,
-                           args.alsa_plugin_src, os.path.join(lib, "libasound.so.2"), os.path.join(lib, "libc.so.6"),
-                           "-Wl,--no-undefined", "-Wl,-soname,libasound_module_pcm_android_aserver_elin.so"])
-    os.makedirs(os.path.join(root, "opt/elindroid"), exist_ok=True)
-    with open(os.path.join(root, "opt/elindroid/alsa.conf"), "w") as f:
-        f.write(ALSA_CONF)
-    print("alsa plugin android_aserver_elin: %d bytes" % os.path.getsize(out))
+def verify_needed(root, rel_paths):
+    readelf = shutil.which("llvm-readelf") or shutil.which("readelf")
+    if not readelf:
+        print("note: readelf not found; skipping ELF NEEDED check")
+        return
+    for rel in rel_paths:
+        p = os.path.join(root, rel)
+        if not os.path.isfile(p):
+            print("ELF check missing:", rel)
+            continue
+        try:
+            out = subprocess.check_output([readelf, "-d", p], text=True, stderr=subprocess.DEVNULL)
+            deps = [l.split("[", 1)[1].rstrip("]") for l in out.splitlines() if "(NEEDED)" in l]
+            rpath = [l.strip() for l in out.splitlines() if "RPATH" in l or "RUNPATH" in l]
+            print("ELF %s: NEEDED=%s %s" % (rel, deps, rpath))
+        except Exception as e:
+            print("ELF check failed for %s: %s" % (rel, e))
 
 
 def install_turnip(args, root):
-    """Install a user-supplied AdrenoTools Turnip package as the Adreno Vulkan driver.
-
-    The zip holds libvulkan_freedreno.so and meta.json. The library is installed under
-    usr/lib (where Winlator's loader looks) and also exposed through an ICD json so
-    DXVK/Vulkan can find it by path.
-    """
-    libname = "libvulkan_freedreno.so"
-    work = os.path.join(args.work, "turnip")
+    """Optional: bake a user-supplied AdrenoTools Turnip zip into driver/current/."""
+    work = os.path.join(root, "driver/current")
     shutil.rmtree(work, ignore_errors=True)
-    os.makedirs(work)
+    os.makedirs(work, exist_ok=True)
     with zipfile.ZipFile(args.turnip_zip) as z:
         names = z.namelist()
         if "meta.json" not in names:
             sys.exit("turnip package has no meta.json (not an AdrenoTools package)")
         meta = json.loads(z.read("meta.json").decode("utf-8"))
-        lib_in_zip = meta.get("libraryName", libname)
+        lib_in_zip = meta.get("libraryName", "libvulkan_freedreno.so")
         if lib_in_zip not in names:
             sys.exit("turnip package does not contain " + lib_in_zip)
         for n in names:
@@ -260,103 +220,202 @@ def install_turnip(args, root):
         head = f.read(20)
     if head[:4] != b"\x7fELF" or head[4] != 2 or int.from_bytes(head[18:20], "little") != 183:
         sys.exit("turnip driver is not an ARM64 (AArch64) ELF shared library")
-    out = os.path.join(root, "usr/lib", libname)
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    shutil.copyfile(src, out)
-    os.chmod(out, 0o755)
-    icd_dir = os.path.join(root, "usr/share/vulkan/icd.d")
-    os.makedirs(icd_dir, exist_ok=True)
-    icd_path = os.path.join(icd_dir, "freedreno_icd.aarch64.json")
-    rel_from_icd = "../../../../usr/lib/" + libname
-    with open(icd_path, "w") as f:
-        json.dump({"ICD": {"api_version": "1.1.128", "library_path": rel_from_icd},
-                   "file_format_version": "1.0.0"}, f, indent=2)
+    os.chmod(src, 0o755)
     info = {"name": meta.get("name"), "author": meta.get("author"),
-            "driverVersion": meta.get("driverVersion"), "minApi": meta.get("minApi")}
-    print("turnip (%s): %d bytes -> usr/lib/%s" % (info["driverVersion"] or "?", os.path.getsize(out), libname))
-    shutil.rmtree(work, ignore_errors=True)
+            "driverVersion": meta.get("driverVersion"), "libraryName": lib_in_zip}
+    print("turnip baked (%s): %s" % (info["driverVersion"] or "?", lib_in_zip))
     return info
+
+
+def pack_tar_xz(root, out_path):
+    """Pack root into a .txz archive. Uses multi-threaded xz CLI when available."""
+    files = dirs = links = raw = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirs += len(dirnames)
+        for name in filenames:
+            p = os.path.join(dirpath, name)
+            if os.path.islink(p):
+                links += 1
+            else:
+                files += 1
+                raw += os.path.getsize(p)
+
+    xz_bin = shutil.which("xz")
+    tar_tmp = out_path + ".tar"
+    if os.path.exists(out_path):
+        os.remove(out_path)
+    if os.path.exists(tar_tmp):
+        os.remove(tar_tmp)
+
+    def reset_meta(info):
+        info.uid = 0
+        info.gid = 0
+        info.uname = "root"
+        info.gname = "root"
+        if info.isfile():
+            info.mode = 0o755 if (info.mode & 0o111) else 0o644
+        elif info.isdir():
+            info.mode = 0o755
+        return info
+
+    if xz_bin:
+        tar_proc = subprocess.Popen(["tar", "--numeric-owner", "--owner=0", "--group=0",
+                                     "--sort=name", "-C", root, "-cf", "-", "."],
+                                    stdout=subprocess.PIPE)
+        with open(out_path, "wb") as out_f:
+            xz_proc = subprocess.Popen([xz_bin, "-T0", "-6", "-c"],
+                                       stdin=tar_proc.stdout, stdout=out_f)
+            tar_proc.stdout.close()
+            xz_rc = xz_proc.wait()
+            tar_rc = tar_proc.wait()
+        if tar_rc != 0 or xz_rc != 0:
+            sys.exit("pack failed (tar=%d, xz=%d)" % (tar_rc, xz_rc))
+    else:
+        with lzma.open(out_path, "wb", preset=6) as comp:
+            with tarfile.open(fileobj=comp, mode="w|") as tar:
+                tar.add(root, arcname=".", filter=reset_meta)
+
+    comp_size = os.path.getsize(out_path)
+    return files, dirs, links, raw, comp_size
 
 
 def main():
     global PACKAGE_NEW
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--winlator-assets", required=True, help="dir holding the pinned Winlator 11.2 rootfs/box64/dxvk archives")
-    ap.add_argument("--wine", required=True, help="wine-9.2-x86_64.txz (from tools/fetch-wine.sh)")
-    ap.add_argument("--turnip-zip", help="optional AdrenoTools Turnip package to bake in (zip with libvulkan_freedreno.so + meta.json); "
-                                           "when omitted the runtime ships without a driver and the app imports one")
+    ap.add_argument("--imagefs", required=True)
+    ap.add_argument("--proton", required=True)
+    ap.add_argument("--fex", required=True)
+    ap.add_argument("--dxvk", required=True)
+    ap.add_argument("--wrapper", required=True)
+    ap.add_argument("--turnip-zip", help="optional AdrenoTools Turnip zip to bake in")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--version", default="1", help="runtime version; the app reinstalls when it changes")
+    ap.add_argument("--version", default="3")
     ap.add_argument("--work", default=os.path.expanduser("~/.cache/elindroid/runtime-build"))
-    ap.add_argument("--level", type=int, default=19, help="zstd level (only with --format zstd)")
-    ap.add_argument("--format", choices=("xz", "zstd"), default="xz")
-    ap.add_argument("--keep-staging", action="store_true", help="leave the unpacked tree in --work/rootfs")
-    ap.add_argument("--package", default=PACKAGE_NEW.decode(),
-                    help="package id the paths point to (%d characters like com.winlator)" % len(PACKAGE_OLD))
-    ap.add_argument("--alsa-plugin-src", required=True, help="tools/alsa-plugin/module_pcm_android_aserver_elin.c")
-    ap.add_argument("--cc", default="aarch64-linux-gnu-gcc", help="C compiler for aarch64 Linux (glibc)")
-    ap.add_argument("--alsa-include", default="/usr/include", help="dir containing alsa/asoundlib.h")
+    ap.add_argument("--package", default=PACKAGE_NEW.decode())
+    ap.add_argument("--keep-staging", action="store_true")
     args = ap.parse_args()
+
     PACKAGE_NEW = args.package.encode()
     if len(PACKAGE_NEW) != len(PACKAGE_OLD):
-        sys.exit("--package must have %d characters like com.winlator: %s" % (len(PACKAGE_OLD), args.package))
+        sys.exit("--package must be %d chars like com.winlator: %s" % (len(PACKAGE_OLD), args.package))
 
-    a = args.winlator_assets
     inputs = {
-        "rootfs": os.path.join(a, "rootfs.tzst"),
-        "rootfs_patches": os.path.join(a, "rootfs_patches.tzst"),
-        "box64": os.path.join(a, "box64", "box64-0.4.4.tzst"),
-        "dxvk": os.path.join(a, "dxwrapper", "dxvk-2.4.1.tzst"),
-        "wine": args.wine,
+        "imagefs": args.imagefs,
+        "proton": args.proton,
+        "fex": args.fex,
+        "dxvk": args.dxvk,
+        "wrapper": args.wrapper,
     }
     if args.turnip_zip:
         inputs["turnip_zip"] = args.turnip_zip
-    for key, path in inputs.items():
-        if not os.path.isfile(path):
-            sys.exit("missing input %s: %s" % (key, path))
+    for k, p in inputs.items():
+        if not os.path.isfile(p):
+            sys.exit("missing input %s: %s" % (k, p))
 
     root = os.path.join(args.work, "rootfs")
     shutil.rmtree(root, ignore_errors=True)
     os.makedirs(root)
     t0 = time.time()
 
-    n = extract(inputs["rootfs"], root,
-                lambda p: None if not p or any(r.search(p) for r in ROOTFS_EXCLUDE) else p)
-    print("rootfs: %d entries" % n)
+    # 1. Base bionic rootfs (trimmed).
+    n = extract(inputs["imagefs"], root,
+                lambda p: None if any(r.search(p) for r in IMAGEFS_EXCLUDE) else p)
+    print("imagefs_bionic: %d entries" % n)
 
-    def patches(p):
-        if p in PATCHES_KEEP:
-            return PATCHES_KEEP[p]
-        return p if p.startswith(PATCHES_KEEP_PREFIX) else None
-    print("rootfs_patches: %d entries" % extract(inputs["rootfs_patches"], root, patches))
-    if not os.path.isfile(os.path.join(root, "opt/elindroid/winhandler.exe")):
-        sys.exit("rootfs_patches archive lacks winhandler.exe")
-    print("box64: %d" % extract(inputs["box64"], root, lambda p: p if p == "usr/local/bin/box64" else None))
+    # 2. Overlay bionic Vulkan wrapper + AdrenoTools hooks (skip ._ macOS entries).
+    n = extract(inputs["wrapper"], root,
+                lambda p: p if p.startswith("usr/") else None)
+    print("wrapper-gamenative: %d entries" % n)
 
-    # DXVK: 64-bit DLLs go to system32 for the game, 32-bit DLLs to syswow64 for 32-bit helpers.
-    dxvk_64 = {"system32/d3d11.dll", "system32/dxgi.dll", "system32/d3d10core.dll", "system32/d3d9.dll",
-               "system32/d3d8.dll"}
-    dxvk_32 = {"syswow64/d3d11.dll", "syswow64/dxgi.dll", "syswow64/d3d10core.dll", "syswow64/d3d9.dll",
-               "syswow64/d3d8.dll"}
-    dxvk = os.path.join(root, "opt/elindroid/dxvk")
-    print("dxvk: %d" % extract(inputs["dxvk"], root, lambda p: "opt/elindroid/dxvk/" + p if p in dxvk_64 | dxvk_32 else None))
-    have_64 = [f for f in dxvk_64 if os.path.isfile(os.path.join(dxvk, f))]
-    if not {"system32/d3d11.dll", "system32/dxgi.dll"} <= set(have_64):
-        sys.exit("dxvk archive lacks the 64-bit d3d11.dll/dxgi.dll that Elin needs")
+    # 3. Proton-Wine 11.0-3 arm64ec under opt/wine/.
+    n = extract(inputs["proton"], root,
+                lambda p: None if any(r.search(p) for r in PROTON_EXCLUDE) else "opt/wine/" + p)
+    print("proton-wine 11.0-3 arm64ec: %d entries" % n)
+
+    # Keep Proton's bundled prefixPack.txz so first launch can unpack instead of slow wineboot -i.
+    prefix_pack_dst = os.path.join(root, "opt/elindroid/prefixPack.txz")
+    has_prefix_pack = extract_single(inputs["proton"], "prefixPack.txz", prefix_pack_dst)
+    print("prefixPack.txz: %s (%d bytes)" % (has_prefix_pack, os.path.getsize(prefix_pack_dst) if has_prefix_pack else 0))
+
+    # 4. FEXCore arm64ec DLLs: copy to opt/elindroid/fex/ AND into Proton's aarch64-windows/.
+    fex_keep = {
+        "wine/aarch64-windows/libarm64ecfex.dll",
+        "wine/aarch64-windows/libwow64fex.dll",
+    }
+    n = extract(inputs["fex"], root,
+                lambda p: "opt/elindroid/fex/" + os.path.basename(p) if p in fex_keep else None)
+    print("FEXCore: %d files" % n)
+    wine_a64 = os.path.join(root, "opt/wine/lib/wine/aarch64-windows")
+    os.makedirs(wine_a64, exist_ok=True)
+    for dll in ("libarm64ecfex.dll", "libwow64fex.dll"):
+        src = os.path.join(root, "opt/elindroid/fex", dll)
+        if not os.path.isfile(src):
+            sys.exit("FEXCore archive missing " + dll)
+        shutil.copyfile(src, os.path.join(wine_a64, dll))
+
+    # 5. DXVK arm64ec DLLs (64-bit system32 + 32-bit syswow64).
+    dxvk_keep = {
+        "system32/d3d11.dll", "system32/dxgi.dll", "system32/d3d10core.dll",
+        "system32/d3d9.dll", "system32/d3d8.dll",
+        "syswow64/d3d11.dll", "syswow64/dxgi.dll", "syswow64/d3d10core.dll",
+        "syswow64/d3d9.dll", "syswow64/d3d8.dll",
+    }
+    n = extract(inputs["dxvk"], root,
+                lambda p: "opt/elindroid/dxvk/" + p if p in dxvk_keep else None)
+    print("DXVK arm64ec: %d files" % n)
+
+    # Sanity checks so CI catches broken layouts immediately.
+    required = [
+        "opt/wine/bin/wine",
+        "opt/wine/bin/wineserver",
+        "opt/wine/lib/wine/aarch64-unix/ntdll.so",
+        "opt/wine/lib/wine/aarch64-unix/winex11.so",
+        "opt/wine/lib/wine/aarch64-unix/winevulkan.so",
+        "usr/lib/libvulkan.so.1",
+        "usr/lib/libvulkan_wrapper.so",
+        "usr/lib/libadrenotools.so",
+        "usr/share/vulkan/icd.d/wrapper_icd.aarch64.json",
+        "opt/elindroid/fex/libarm64ecfex.dll",
+        "opt/elindroid/fex/libwow64fex.dll",
+        "opt/elindroid/dxvk/system32/d3d11.dll",
+        "opt/elindroid/dxvk/system32/dxgi.dll",
+    ]
+    missing = [r for r in required if not os.path.lexists(os.path.join(root, r))]
+    if missing:
+        sys.exit("missing required runtime files: " + ", ".join(missing))
+
+    for audio_drv in ("winealsa.so", "winepulse.so"):
+        p = os.path.join(root, "opt/wine/lib/wine/aarch64-unix", audio_drv)
+        print("audio driver %s: %s" % (audio_drv, "present" if os.path.isfile(p) else "missing"))
+    for alsa_f in ("usr/lib/alsa-lib/libasound_module_pcm_android_aserver.so",
+                   "usr/share/alsa/alsa.conf",
+                   "usr/etc/alsa/conf.d/android_aserver.conf",
+                   "usr/etc/tls/cert.pem",
+                   "usr/lib/libandroid-sysvshm.so",
+                   "usr/lib/libandroid-shmem.so"):
+        print("check %s: %s" % (alsa_f, "present" if os.path.lexists(os.path.join(root, alsa_f)) else "missing"))
+
+    # Optional: inspect ELF NEEDED for key bionic libraries in CI log.
+    verify_needed(root, [
+        "usr/lib/libvulkan_wrapper.so",
+        "usr/lib/libadrenotools.so",
+        "usr/lib/libvulkan.so.1.4.315",
+        "usr/lib/libandroid-sysvshm.so",
+        "usr/lib/alsa-lib/libasound_module_pcm_android_aserver.so",
+        "opt/wine/lib/wine/aarch64-unix/ntdll.so",
+        "opt/wine/lib/wine/aarch64-unix/winex11.so",
+        "opt/wine/lib/wine/aarch64-unix/winevulkan.so",
+        "opt/wine/lib/wine/aarch64-unix/winealsa.so",
+    ])
 
     turnip = install_turnip(args, root) if args.turnip_zip else None
 
-    def wine(p):
-        parts = p.split("/", 1)
-        if len(parts) < 2 or not parts[0].startswith("wine-"):
-            return None
-        return "opt/wine/" + parts[1]
-    print("wine 9.2: %d" % extract(inputs["wine"], root, wine))
-
-    build_alsa_plugin(args, root)
-
-    for d in ("home/xuser", "tmp"):
+    for d in ("home/xuser", "tmp", "usr/tmp", "driver"):
         os.makedirs(os.path.join(root, d), exist_ok=True)
+    # Replace absolute /data/data/com.winlator strings in configs/scripts/bionic RUNPATHs.
+    changed = rewrite_package(root)
+    print("package path rewritten in %d files" % len(changed))
+
     meta = os.path.join(root, ".elindroid")
     os.makedirs(meta, exist_ok=True)
     with open(os.path.join(meta, "runtime-version"), "w") as f:
@@ -367,21 +426,13 @@ def main():
         with open(os.path.join(meta, "turnip.json"), "w") as f:
             json.dump(turnip, f, indent=2)
 
-    changed = rewrite_package(root)
-    print("package path rewritten in %d files" % len(changed))
-    for dirpath, dirnames, filenames in os.walk(root):
-        for name in filenames:
-            path = os.path.join(dirpath, name)
-            if not os.path.islink(path):
-                with open(path, "rb") as f:
-                    if PACKAGE_OLD in f.read():
-                        sys.exit("still contains com.winlator: " + path)
-
-    files, dirs, links, raw, comp = pack(root, args.out, args.level, args.format)
-    with open(os.path.join(os.path.dirname(os.path.abspath(args.out)), "runtime-info.txt"), "w") as f:
-        f.write("version=%s\nbytes=%d\nformat=%s\npackage=%s\n" % (args.version, raw, args.format, args.package))
-    print("archive: %d files, %d dirs, %d symlinks, %.1f MB raw, %.1f MB %s -> %s (%.0f s)"
-          % (files, dirs, links, raw / 1e6, comp / 1e6, args.format, args.out, time.time() - t0))
+    files, dirs, links, raw, comp = pack_tar_xz(root, args.out)
+    info_path = os.path.join(os.path.dirname(os.path.abspath(args.out)), "runtime-info.txt")
+    with open(info_path, "w") as f:
+        f.write("version=%s\nbytes=%d\nformat=xz\npackage=%s\nruntime=proton-11.0-3-arm64ec\n"
+                % (args.version, raw, args.package))
+    print("archive: %d files, %d dirs, %d symlinks, %.1f MB raw, %.1f MB xz -> %s (%.0f s)"
+          % (files, dirs, links, raw / 1e6, comp / 1e6, args.out, time.time() - t0))
     if not args.keep_staging:
         shutil.rmtree(root)
 

@@ -1,6 +1,5 @@
 package com.elindroid.runtime;
 
-import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
@@ -9,7 +8,6 @@ import com.winlator.core.Callback;
 import com.winlator.core.EnvVars;
 import com.winlator.core.ProcessHelper;
 import com.winlator.xenvironment.EnvironmentComponent;
-import com.winlator.xserver.XServer;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -22,11 +20,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Runs the guest command (Box64 → Wine → Elin) as part of the X environment and reports
- * when it ends. Reduced from D2Android's D2GuestComponent (MIT): no mod link, no exit guard.
+ * Runs the guest command directly via bionic Proton/Wine (arm64ec + FEXCore, no Box64)
+ * and reports when it ends.
  */
 public class GuestComponent extends EnvironmentComponent {
     private final File rootDir;
+    private final File workDir;
     private final String[] guestCommand;
     private final EnvVars envVars;
     private final Callback<Integer> terminationCallback;
@@ -35,8 +34,9 @@ public class GuestComponent extends EnvironmentComponent {
     private static volatile int pid = -1;
     private static volatile boolean ended;
 
-    public GuestComponent(File rootDir, String[] guestCommand, EnvVars envVars, Callback<Integer> terminationCallback, File outputFile) {
+    public GuestComponent(File rootDir, File workDir, String[] guestCommand, EnvVars envVars, Callback<Integer> terminationCallback, File outputFile) {
         this.rootDir = rootDir;
+        this.workDir = workDir != null ? workDir : rootDir;
         this.guestCommand = guestCommand;
         this.envVars = envVars;
         this.terminationCallback = terminationCallback;
@@ -47,19 +47,18 @@ public class GuestComponent extends EnvironmentComponent {
         return pid != -1 && !ended;
     }
 
-    /** Kills every process still running inside the rootfs (Wine, Box64, the game). */
+    /** Kills every process still running inside the rootfs (Wine, wineserver, the game). */
     public static void endGuests(File rootfs) {
-        int myUid = Process.myUid();
         for (ProcessHelper.PStat p : ProcessHelper.getChildProcesses()) {
-            String cwd = null;
+            String cmdline = null;
             try (BufferedReader in = new BufferedReader(new FileReader("/proc/" + p.pid + "/cmdline"))) {
                 StringBuilder sb = new StringBuilder();
                 int c;
                 while ((c = in.read()) != -1 && c != 0) sb.append((char) c);
-                cwd = sb.toString();
+                cmdline = sb.toString();
             }
             catch (Exception ignored) {}
-            if (cwd != null && cwd.startsWith(rootfs.getPath())) {
+            if (cmdline != null && (cmdline.startsWith(rootfs.getPath()) || cmdline.contains(".exe"))) {
                 try {
                     Process.sendSignal(p.pid, android.system.OsConstants.SIGTERM);
                 }
@@ -74,18 +73,24 @@ public class GuestComponent extends EnvironmentComponent {
     public void start() {
         final Handler handler = new Handler(Looper.getMainLooper());
         new File(rootDir, "tmp/shm").mkdirs();
-        List<String> argv = new ArrayList<>();
-        argv.add(rootDir.getPath() + "/usr/local/bin/box64");
-        argv.addAll(Arrays.asList(guestCommand));
+        new File(rootDir, "usr/tmp").mkdirs();
+        List<String> argv = new ArrayList<>(Arrays.asList(guestCommand));
+        if (!argv.isEmpty() && !argv.get(0).startsWith("/")) {
+            argv.set(0, rootDir.getPath() + "/opt/wine/bin/" + argv.get(0));
+        }
         if (outputFile != null) {
             try (FileWriter w = new FileWriter(outputFile, true)) {
                 w.write("[elindroid] start " + new java.util.Date() + "\n");
                 w.write("[elindroid] argv: " + argv + "\n");
+                w.write("[elindroid] VK_ICD_FILENAMES=" + envVars.get("VK_ICD_FILENAMES") + "\n");
+                w.write("[elindroid] ADRENOTOOLS_DRIVER_PATH=" + envVars.get("ADRENOTOOLS_DRIVER_PATH") + "\n");
+                w.write("[elindroid] ADRENOTOOLS_DRIVER_NAME=" + envVars.get("ADRENOTOOLS_DRIVER_NAME") + "\n");
+                w.write("[elindroid] ADRENOTOOLS_HOOKS_PATH=" + envVars.get("ADRENOTOOLS_HOOKS_PATH") + "\n");
             }
             catch (Exception ignored) {}
         }
         try {
-            ProcessBuilder pb = new ProcessBuilder(argv).directory(rootDir).redirectErrorStream(true);
+            ProcessBuilder pb = new ProcessBuilder(argv).directory(workDir).redirectErrorStream(true);
             pb.redirectOutput(outputFile != null ? ProcessBuilder.Redirect.appendTo(outputFile)
                 : ProcessBuilder.Redirect.to(new File("/dev/null")));
             Map<String, String> environment = pb.environment();

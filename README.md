@@ -1,56 +1,60 @@
 # ElinDroid
 
 An unofficial, standalone Android launcher that runs your own Windows copy of **Elin**
-(Lafrontier) locally on an ARM64 phone with Adreno graphics. Import the game folder, tap Play.
+(Lafrontier) locally on an ARM64 phone with Adreno graphics. Import the game folder, import a
+Turnip driver zip, and tap Play.
 
-This is a compatibility project built on [D2Android](https://github.com/N1v0k/D2Android-Releases)
-and [Winlator](https://github.com/brunodev85/winlator-app): the unmodified PC game runs under
-Wine and Box64 with DXVK and a Turnip Vulkan driver. It is **not** a native Unity port and
-contains **no game files**. Not affiliated with or endorsed by Lafrontier.
+This is a compatibility project: the unmodified Windows game runs under **bionic Proton 11.0-3
+(`arm64ec`) + FEXCore** with **DXVK (`arm64ec`, gplasync 2.6.2-1)** and an Android bionic Turnip
+Vulkan driver loaded through `libvulkan_wrapper.so` + `libadrenotools.so`. It is **not** a native
+Unity port and contains **no game files**. Not affiliated with or endorsed by Lafrontier.
 
 ## Status
 
-Early foundation. The launch-crash manifest bug (`ClassNotFoundException`) and several first-boot runtime bugs (missing `winhandler.exe`, `GuestComponent` missing `box64` prefix, `XServer.setRenderer` null crash, Wine prefix path/symlink issues) have been fixed and await on-device playtesting.
+Migrating from the older glibc Wine 9.2 + Box64 runtime to bionic Proton 11.0-3 (`arm64ec`) +
+FEXCore so standard AdrenoTools Turnip driver zips load directly on Android.
 
 | Milestone | State |
 |---|---|
-| Diablo-free launcher with its own identity, built by GitHub Actions | builds (48 MB APK); manifest + first-boot fixes pending verification |
-| 64-bit DXVK + user Turnip driver runtime | written, untested on device |
-| Elin boots to its main menu | untested |
-| World generation, maps, saving | untested |
+| Standalone launcher UI, built by GitHub Actions | working |
+| Bionic Proton 11.0-3 (`arm64ec`) + FEXCore 2612 + DXVK 2.6.2-1 + AdrenoTools wrapper runtime | ready for first on-device test |
+| Elin boots to its main menu | pending device test |
+| World generation, maps, saving | pending device test |
 | Touch controls designed for Elin | minimal generic mouse mapping only |
 
 ## Requirements
 
 - Android 8.0+ (API 26), ARM64, **Adreno GPU** (Snapdragon). Mali is not supported yet.
 - Your own Elin folder (the Windows build), copied to the phone's internal storage.
-- About 1 GB free for the runtime plus room for the game.
+- An AdrenoTools Turnip driver zip (`meta.json` + `.so`) for your Adreno GPU.
+- About 1.5 GB free for the unpacked runtime plus room for the game.
 
 ## Building
 
 APKs are built only with GitHub Actions (`.github/workflows/build-apk.yml`). The build:
 
-1. fetches the pinned Winlator 11.2 rootfs, Box64 0.4.4 and DXVK 2.4.1 archives, and Wine 9.2,
-   verifying each SHA-256 (`tools/build-runtime.sh`, `tools/fetch-wine.sh`);
-2. trims the rootfs and packs one `runtime.txz` (`tools/build-runtime.py`);
-3. compiles the native libraries and the app, then `assembleRelease`.
+1. fetches the pinned bionic `imagefs`, Proton 11.0-3 `arm64ec`, FEXCore 2612, DXVK 2.6.2-1
+   `arm64ec`, and `wrapper-gamenative` archives, verifying each SHA-256 (`tools/build-runtime.sh`);
+2. trims unused media/doc/dev bloat from the rootfs while keeping Vulkan, TLS/gnutls, fonts, X11,
+   ALSA, and bionic loader dependencies, and packs everything into `runtime.txz` (no game files,
+   no Turnip driver);
+3. runs static checks (`check-braces.py`, `check-api.py`, `check-repo.py`) and builds the release
+   APK.
 
-The repository **does not include a Vulkan driver**. The launcher asks for one on first start
-(an AdrenoTools Turnip package for your chipset). See `driver/README.md`.
+Static checks need no SDK:
 
-Locally (Linux x86_64) the same steps work if you have JDK 17, the Android SDK (platform 35,
-build-tools 34.0.0, NDK 24.0.8215888, cmake 3.22.1), `gcc-aarch64-linux-gnu`,
-`libasound2-dev`, `libx11-dev`, Python 3 with `zstandard`.
-
-Static checks that need no SDK: `python3 tools/check-api.py` (every Winlator API the launcher
-uses exists) and `python3 tools/check-repo.py` (no Diablo leftovers, no game files, resources resolve).
+```sh
+python3 tools/check-braces.py
+python3 tools/check-api.py
+python3 tools/check-repo.py
+```
 
 ## Using the app
 
 1. Install the APK. Grant "All files access" when asked (the game folder lives in shared storage).
 2. Tap **Choose Elin folder** and select the folder that contains `Elin.exe`.
-3. Tap **Choose graphics driver** and pick the Turnip zip for your Adreno chipset.
-4. The runtime installs once (about a minute; Wine prefix setup on the first launch adds a bit more).
+3. Tap **Choose graphics driver (Adreno)** and pick the Turnip zip for your Adreno chipset.
+4. The runtime unpacks once (~1–2 minutes).
 5. Tap **Play**.
 
 In game: tap = left click, long press = right click, drag = drag & drop, two-finger drag = move
@@ -59,10 +63,8 @@ the pointer without clicking, pinch = mouse wheel (zoom). The **≡** button sho
 
 ## Troubleshooting
 
-Logs are written to the app's private `files/logs/`: `wineboot.log` (prefix creation) and
-`elin.log` (everything the game prints). DXVK logs go to `rootfs/home/xuser/.config/dxvk-logs/`.
-When reporting a problem, include the phone model, Android version, chipset, the Elin version
-(`version.json`), the APK build, and those logs.
+Logs are written to `Download/ElinDroid/logs/`: `wineboot.log` (prefix creation if `prefixPack`
+falls back), `elin.log` (runtime launch + Wine/FEX/Vulkan errors), and DXVK logs.
 
 ## Layout
 
@@ -70,12 +72,12 @@ When reporting a problem, include the phone model, Android version, chipset, the
 elindroid/
   winlator/            Android project (Gradle). app/src/main/java/com/winlator = Winlator core
                        (LGPL 2.1), com/elindroid = the launcher (MIT).
-  tools/               runtime builder and fetch scripts (no Diablo II components).
-  driver/              where the user-supplied Turnip package goes (not committed).
+  tools/               bionic Proton runtime builder and static checks.
+  driver/              info on the user-supplied Turnip package (not committed).
   .github/workflows/   build-apk.yml
 ```
 
 ## Licence
 
 ElinDroid's own code: MIT (`LICENSE`). Winlator core: LGPL 2.1 (`winlator/LICENSE`).
-See `THIRD-PARTY-NOTICES.md`. Every release is accompanied by its source.
+Proton-Wine: LGPL 2.1+. See `THIRD-PARTY-NOTICES.md`.

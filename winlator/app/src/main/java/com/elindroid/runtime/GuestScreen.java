@@ -72,6 +72,8 @@ public class GuestScreen implements XServerHost {
     public WinHandler getWinHandler() {
         return winHandler;
     }
+
+    public void hideLoading() {
         loadingView.setVisibility(View.GONE);
     }
 

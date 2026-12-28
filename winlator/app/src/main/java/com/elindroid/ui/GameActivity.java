@@ -18,7 +18,9 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.elindroid.runtime.ElinRuntime;
+import com.elindroid.runtime.GuestComponent;
 import com.elindroid.runtime.GuestScreen;
+import com.elindroid.ui.TouchOverlay;
 import com.winlator.core.AppUtils;
 import com.winlator.core.EnvVars;
 import com.winlator.winhandler.WinHandler;

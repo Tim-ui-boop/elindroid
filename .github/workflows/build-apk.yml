@@ -44,6 +44,7 @@ jobs:
 
       - name: Static checks (no SDK needed)
         run: |
+          python3 tools/check-braces.py
           python3 tools/check-api.py
           python3 tools/check-repo.py
 

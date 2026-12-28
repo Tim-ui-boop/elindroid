@@ -26,6 +26,8 @@ import com.winlator.core.EnvVars;
 import com.winlator.winhandler.WinHandler;
 
 import java.io.File;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Runs Elin full screen: the X server view, the touch overlay, a small menu and keyboard toggle.
@@ -35,6 +37,7 @@ public class GameActivity extends AppCompatActivity {
     private TouchOverlay overlay;
     private LinearLayout menu;
     private boolean keyboardShown;
+    private volatile boolean destroyed;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -59,21 +62,33 @@ public class GameActivity extends AppCompatActivity {
             return;
         }
 
+        ExecutorService startup = Executors.newSingleThreadExecutor();
+        startup.execute(this::startEnvironment);
+        startup.shutdown();
+    }
+
+    private void startEnvironment() {
         try {
             ElinRuntime.prepareSession(this);
         }
         catch (Exception e) {
-            Toast.makeText(this, "Cannot prepare the session: " + e.getMessage(), Toast.LENGTH_LONG).show();
-            finish();
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    Toast.makeText(this, "Cannot prepare the session: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    finish();
+                }
+            });
             return;
         }
+
+        if (destroyed || isFinishing() || isDestroyed()) return;
 
         EnvVars env = ElinRuntime.guestEnv(this);
         String dosDir = "E:\\";
         String command = ElinRuntime.guestCommand(screen.getXServer().screenInfo.toString(), dosDir, "Elin.exe", "-screen-fullscreen 0");
         File log = ElinRuntime.logFile(this, "elin.log");
         screen.start(command, env, log, status -> runOnUiThread(() -> {
-            if (!isFinishing()) {
+            if (!isFinishing() && !isDestroyed()) {
                 Toast.makeText(this, "Elin exited (" + status + ")", Toast.LENGTH_SHORT).show();
                 finish();
             }
@@ -156,6 +171,7 @@ public class GameActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        destroyed = true;
         if (screen != null) {
             screen.destroy();
             com.elindroid.runtime.GuestComponent.endGuests(ElinRuntime.rootDir(this));

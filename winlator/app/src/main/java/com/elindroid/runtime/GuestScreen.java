@@ -43,7 +43,7 @@ public class GuestScreen implements XServerHost {
     private final XServer xServer;
     private final XServerView xServerView;
     private final TextView loadingView;
-    private XEnvironment environment;
+    private volatile XEnvironment environment;
     private GuestComponent guest;
 
     public GuestScreen(Activity activity, FrameLayout root) {
@@ -94,17 +94,26 @@ public class GuestScreen implements XServerHost {
         root.addView(overlay, root.indexOfChild(xServerView) + 1);
     }
 
+    private volatile boolean destroyed;
+
     public void start(String command, EnvVars env, File outputFile, Callback<Integer> onEnded) {
+        synchronized (this) {
+            if (destroyed) return;
+        }
         File rootDir = ElinRuntime.rootDir(activity);
         String rootPath = rootDir.getPath();
-        environment = new XEnvironment(activity, RootFS.find(activity));
-        environment.addComponent(new SysVSharedMemoryComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.SYSVSHM_SERVER_PATH)));
-        environment.addComponent(new XServerComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.XSERVER_PATH)));
-        environment.addComponent(new NetworkInfoUpdateComponent());
-        environment.addComponent(new ALSAServerComponent(UnixSocketConfig.create(rootPath, UnixSocketConfig.ALSA_SERVER_PATH), new ALSAClient.Options()));
-        environment.addComponent(guest = new GuestComponent(rootDir, command, env, onEnded, outputFile));
-        environment.startEnvironmentComponents();
-        winHandler.start();
+        XEnvironment newEnv = new XEnvironment(activity, RootFS.find(activity));
+        newEnv.addComponent(new SysVSharedMemoryComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.SYSVSHM_SERVER_PATH)));
+        newEnv.addComponent(new XServerComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.XSERVER_PATH)));
+        newEnv.addComponent(new NetworkInfoUpdateComponent());
+        newEnv.addComponent(new ALSAServerComponent(UnixSocketConfig.create(rootPath, UnixSocketConfig.ALSA_SERVER_PATH), new ALSAClient.Options()));
+        newEnv.addComponent(guest = new GuestComponent(rootDir, command, env, onEnded, outputFile));
+        synchronized (this) {
+            if (destroyed) return;
+            environment = newEnv;
+            newEnv.startEnvironmentComponents();
+            winHandler.start();
+        }
     }
 
     public boolean isStarted() {
@@ -112,21 +121,28 @@ public class GuestScreen implements XServerHost {
     }
 
     public void resume() {
-        if (environment == null) return;
+        XEnvironment env = environment;
+        if (env == null) return;
         xServerView.onResume();
-        environment.onResume();
+        env.onResume();
     }
 
     public void pause() {
-        if (environment == null) return;
-        environment.onPause();
+        XEnvironment env = environment;
+        if (env == null) return;
+        env.onPause();
         xServerView.onPause();
     }
 
     public void destroy() {
+        XEnvironment env;
+        synchronized (this) {
+            destroyed = true;
+            env = environment;
+            environment = null;
+        }
         winHandler.stop();
-        if (environment != null) environment.stopEnvironmentComponents();
-        environment = null;
+        if (env != null) env.stopEnvironmentComponents();
     }
 
     public boolean onKeyEvent(KeyEvent event) {

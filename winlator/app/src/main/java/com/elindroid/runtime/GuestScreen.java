@@ -70,11 +70,18 @@ public class GuestScreen implements XServerHost {
     }
 
     private void dumpTraceSummary() {
+        // Flush D2Trace to its own file so nothing gets crowded out by dropped input events.
+        try {
+            File traceFile = ElinRuntime.logFile(activity, "trace.log");
+            com.winlator.d2.D2Trace.writeTo(traceFile);
+            logEvent("wrote trace.log (" + traceFile.length() + " B)");
+        }
+        catch (Exception ignored) {}
         String snap = com.winlator.d2.D2Trace.snapshot();
         if (snap == null || snap.isEmpty()) return;
         String[] lines = snap.split("\n");
         int dumped = 0;
-        for (int i = Math.max(0, lines.length - 12); i < lines.length; i++) {
+        for (int i = Math.max(0, lines.length - 40); i < lines.length; i++) {
             if (!lines[i].isEmpty()) {
                 logEvent("trace: " + lines[i]);
                 dumped++;
@@ -163,6 +170,21 @@ public class GuestScreen implements XServerHost {
         }
         this.logFile = outputFile;
         this.startTimeMs = System.currentTimeMillis();
+        // Reset static counters so each session's heartbeat starts from zero.
+        com.winlator.xserver.extensions.PresentExtension.presents = 0;
+        com.winlator.xserver.extensions.PresentExtension.selectInputs = 0;
+        com.winlator.xserver.extensions.PresentExtension.badMatchCount = 0;
+        com.winlator.xserver.extensions.DRI3Extension.pixmapsCreated = 0;
+        com.winlator.xserver.extensions.DRI3Extension.openCalls = 0;
+        com.winlator.xserver.extensions.DRI3Extension.bufferFromPixmapCalls = 0;
+        com.winlator.xserver.extensions.DRI3Extension.pixmapFromBufferCalls = 0;
+        com.winlator.xserver.extensions.DRI3Extension.pixmapFromBuffersCalls = 0;
+        com.winlator.xserver.extensions.SyncExtension.createFenceCalls = 0;
+        com.winlator.xserver.extensions.SyncExtension.triggerFenceCalls = 0;
+        com.winlator.xserver.extensions.SyncExtension.awaitFenceCalls = 0;
+        com.winlator.xserver.extensions.SyncExtension.awaitFenceTimeouts = 0;
+        com.winlator.xserver.extensions.MITSHMExtension.putImages = 0;
+        com.winlator.xserver.XClientRequestHandler.errorCount = 0;
         logEvent("screenInfo=" + xServer.screenInfo.toString() + " forceWindowsFullscreen=true");
         File rootDir = ElinRuntime.rootDir(activity);
         String rootPath = rootDir.getPath();
@@ -172,6 +194,7 @@ public class GuestScreen implements XServerHost {
         newEnv.addComponent(new NetworkInfoUpdateComponent());
         newEnv.addComponent(new ALSAServerComponent(UnixSocketConfig.create(rootPath, UnixSocketConfig.ALSA_SERVER_PATH), new ALSAClient.Options()));
         newEnv.addComponent(guest = new GuestComponent(rootDir, workDir, command, env, onEnded, outputFile));
+        // Note: GuestScreen.destroy() stops `guest` explicitly before env.stopEnvironmentComponents().
         synchronized (this) {
             if (destroyed) return;
             environment = newEnv;
@@ -184,7 +207,16 @@ public class GuestScreen implements XServerHost {
                     + " sel=" + com.winlator.xserver.extensions.PresentExtension.selectInputs
                     + " badMatch=" + com.winlator.xserver.extensions.PresentExtension.badMatchCount
                     + " dri3=" + com.winlator.xserver.extensions.DRI3Extension.pixmapsCreated
+                    + " dri3Open=" + com.winlator.xserver.extensions.DRI3Extension.openCalls
+                    + " dri3Buf=" + com.winlator.xserver.extensions.DRI3Extension.bufferFromPixmapCalls
+                    + " dri3PixBuf=" + com.winlator.xserver.extensions.DRI3Extension.pixmapFromBufferCalls
+                    + " dri3PixBufs=" + com.winlator.xserver.extensions.DRI3Extension.pixmapFromBuffersCalls
+                    + " syncC=" + com.winlator.xserver.extensions.SyncExtension.createFenceCalls
+                    + " syncT=" + com.winlator.xserver.extensions.SyncExtension.triggerFenceCalls
+                    + " syncA=" + com.winlator.xserver.extensions.SyncExtension.awaitFenceCalls
+                    + " syncTO=" + com.winlator.xserver.extensions.SyncExtension.awaitFenceTimeouts
                     + " shm=" + com.winlator.xserver.extensions.MITSHMExtension.putImages
+                    + " xErr=" + com.winlator.xserver.XClientRequestHandler.errorCount
                     + " glFrames=" + com.winlator.renderer.GLRenderer.framesDrawn
                     + " glCtx=" + com.winlator.renderer.GLRenderer.contextGeneration
                     + " glContent=" + com.winlator.d2.D2FrameCounts.glContent.get()
@@ -215,17 +247,25 @@ public class GuestScreen implements XServerHost {
     public void destroy() {
         XEnvironment env;
         ScheduledExecutorService hb;
+        GuestComponent g;
         synchronized (this) {
+            if (destroyed) return;
             destroyed = true;
             env = environment;
             environment = null;
             hb = heartbeat;
             heartbeat = null;
+            g = guest;
+            guest = null;
         }
         if (hb != null) hb.shutdownNow();
         copyGuestLogs();
         dumpTraceSummary();
         winHandler.stop();
+        // Stop guest processes FIRST so stalled X11 client sockets close and unblock
+        // XConnectorEpoll's pthread_join inside XServerComponent.stop().
+        if (g != null) g.stop();
+        else GuestComponent.endGuests(ElinRuntime.rootDir(activity));
         if (env != null) env.stopEnvironmentComponents();
     }
 

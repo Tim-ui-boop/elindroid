@@ -10,6 +10,8 @@ import com.winlator.xserver.XServer;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Basic touch -> mouse mapping for a mouse-driven game:
@@ -43,6 +45,19 @@ public class TouchOverlay extends View {
     private float pinchDist;
     private boolean dragging;
     private volatile boolean shutDown;
+    private final AtomicInteger pendingMoveX = new AtomicInteger();
+    private final AtomicInteger pendingMoveY = new AtomicInteger();
+    private final AtomicBoolean moveQueued = new AtomicBoolean(false);
+    private final Runnable drainMove = new Runnable() {
+        @Override
+        public void run() {
+            moveQueued.set(false);
+            if (shutDown) return;
+            int sx = pendingMoveX.get();
+            int sy = pendingMoveY.get();
+            xServer.injectPointerMove(sx, sy);
+        }
+    };
 
     public TouchOverlay(android.content.Context context, XServer xServer, WinHandler winHandler) {
         super(context);
@@ -66,6 +81,7 @@ public class TouchOverlay extends View {
 
     public void shutdown() {
         shutDown = true;
+        moveQueued.set(false);
         handler.removeCallbacks(longPress);
         inputExecutor.shutdownNow();
     }
@@ -79,10 +95,20 @@ public class TouchOverlay extends View {
     }
 
     private void movePointer(float x, float y) {
+        if (shutDown) return;
         int vw = getWidth(), vh = getHeight();
         int sx = vw > 0 ? Math.round(x * xServer.screenInfo.width / vw) : (int) x;
         int sy = vh > 0 ? Math.round(y * xServer.screenInfo.height / vh) : (int) y;
-        postInput(() -> xServer.injectPointerMove(sx, sy));
+        pendingMoveX.set(sx);
+        pendingMoveY.set(sy);
+        if (moveQueued.compareAndSet(false, true)) {
+            try {
+                inputExecutor.execute(drainMove);
+            }
+            catch (Exception ignored) {
+                moveQueued.set(false);
+            }
+        }
     }
 
     private void buttonPress(Pointer.Button button) {

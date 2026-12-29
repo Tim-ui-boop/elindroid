@@ -16,6 +16,11 @@ import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 
 public class SyncExtension extends Extension {
+    private static final long AWAIT_FENCE_TIMEOUT_NS = 50_000_000L; // 50 ms cap so single epoll thread cannot hang forever
+    public static volatile long createFenceCalls;
+    public static volatile long triggerFenceCalls;
+    public static volatile long awaitFenceCalls;
+    public static volatile long awaitFenceTimeouts;
     private final SparseBooleanArray fences = new SparseBooleanArray();
 
     private static abstract class ClientOpcodes {
@@ -68,14 +73,19 @@ public class SyncExtension extends Extension {
 
             fences.put(id, initiallyTriggered);
         }
+        long n = ++createFenceCalls;
+        if (n <= 5) com.winlator.d2.D2Trace.log("sync: createFence #" + n + " id=" + id + " trig=" + initiallyTriggered);
     }
 
     private void triggerFence(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
+        int id;
         synchronized (fences) {
-            int id = inputStream.readInt();
+            id = inputStream.readInt();
             if (fences.indexOfKey(id) < 0) throw new BadFence(id);
             fences.put(id, true);
         }
+        long n = ++triggerFenceCalls;
+        if (n <= 5) com.winlator.d2.D2Trace.log("sync: triggerFence #" + n + " id=" + id);
     }
 
     private void resetFence(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
@@ -108,8 +118,17 @@ public class SyncExtension extends Extension {
             length -= 4;
         }
 
+        long n = ++awaitFenceCalls;
+        if (n <= 5) com.winlator.d2.D2Trace.log("sync: awaitFence #" + n + " count=" + ids.length + " first=" + (ids.length > 0 ? ids[0] : 0));
+
+        long deadline = System.nanoTime() + AWAIT_FENCE_TIMEOUT_NS;
         int busyWaitIter = 0;
         while (!isAnyTriggered(ids)) {
+            if (System.nanoTime() >= deadline) {
+                long to = ++awaitFenceTimeouts;
+                if (to <= 5) com.winlator.d2.D2Trace.log("sync: awaitFence TIMEOUT #" + to + " first=" + (ids.length > 0 ? ids[0] : 0));
+                break;
+            }
             try {
                 if (busyWaitIter++ < 500) {
                     Thread.yield();

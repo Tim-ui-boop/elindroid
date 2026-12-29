@@ -265,7 +265,15 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
 
         selectInputs++;
         window.removeTag("lastIdleTime");
-        GPUImage.createOrObtain(xServer, window.getContent(), true, true);
+        GPUImage gpuImage = GPUImage.createOrObtain(xServer, window.getContent(), true, true);
+        if (selectInputs <= 5) {
+            com.winlator.d2.D2Trace.log("present: selectInput #" + selectInputs
+                + " win=" + windowId + " eventId=" + eventId + " mask=" + mask.getBits()
+                + " gpuPtr=" + gpuImage.getHardwareBufferPtr()
+                + " handle=" + gpuImage.getNativeHandle()
+                + " stride=" + gpuImage.getStride()
+                + " vdata=" + (gpuImage.getVirtualData() != null));
+        }
 
         if (eventId > 0) {
             synchronized (events) {

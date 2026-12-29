@@ -479,8 +479,8 @@ public final class ElinRuntime {
         else {
             env.put("DXVK_LOG_PATH", "Z:\\home\\xuser\\.config\\dxvk-logs");
         }
-        // Dropped +process (spammed 1,100+ trace lines to external storage in build #14 and slowed loading).
-        env.put("WINEDEBUG", "err+module,err+file,err+seh,err+vulkan,err+winediag");
+        // Keep diagnostics focused on Vulkan/X11/errors without flooding external storage.
+        env.put("WINEDEBUG", "err+module,err+file,err+seh,err+vulkan,err+winediag,warn+vulkan");
         return env;
     }
 

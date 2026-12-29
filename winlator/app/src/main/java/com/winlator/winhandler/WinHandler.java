@@ -362,6 +362,9 @@ public class WinHandler {
                 xServer.pointer.setX(x);
                 xServer.pointer.setY(y);
                 cursorFeedbacks++;
+                if (cursorFeedbacks <= 5) {
+                    com.winlator.d2.D2Trace.log("winhandler: CURSOR_POS_FEEDBACK (" + x + "," + y + ") #" + cursorFeedbacks);
+                }
                 moves.answered(x, y);
 
 

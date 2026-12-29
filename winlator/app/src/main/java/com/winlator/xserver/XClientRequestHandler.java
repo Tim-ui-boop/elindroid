@@ -27,6 +27,9 @@ public class XClientRequestHandler implements RequestHandler {
     public static final byte RESPONSE_CODE_ERROR = 0;
     public static final byte RESPONSE_CODE_SUCCESS = 1;
     public static final int MAX_REQUEST_LENGTH = 65535;
+    public static volatile long errorCount;
+    private static volatile String lastExtensionName = "";
+    private static volatile int lastOpcode;
 
     @Override
     public boolean handleRequest(ConnectedClient client) throws IOException {
@@ -161,9 +164,15 @@ public class XClientRequestHandler implements RequestHandler {
         try {
             if (opcode < 0) {
                 Extension extension = client.xServer.getExtension(opcode);
-                if (extension != null) extension.handleRequest(client, inputStream, outputStream);
+                if (extension != null) {
+                    lastExtensionName = extension.getName();
+                    lastOpcode = requestData & 0xFF;
+                    extension.handleRequest(client, inputStream, outputStream);
+                }
             }
             else {
+                lastExtensionName = "core";
+                lastOpcode = opcode & 0xFF;
                 switch (opcode) {
                     case ClientOpcodes.CREATE_WINDOW:
                         try (XLock lock = client.xServer.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.DRAWABLE_MANAGER, XServer.Lockable.INPUT_DEVICE, XServer.Lockable.CURSOR_MANAGER)) {
@@ -425,8 +434,24 @@ public class XClientRequestHandler implements RequestHandler {
             }
         }
         catch (XRequestError e) {
+            long ec = ++errorCount;
+            if (ec <= 20 || ec % 100 == 0) {
+                com.winlator.d2.D2Trace.log("x: error #" + ec + " " + e.getClass().getSimpleName()
+                    + " code=" + (e.getCode() & 0xFF) + " data=" + e.getData()
+                    + " ext=" + lastExtensionName + " op=" + (opcode & 0xFF)
+                    + " minor=" + (requestData & 0xFF) + " client=" + client.resourceIDBase);
+            }
             client.skipRequest();
             e.sendError(client, opcode);
+        }
+        catch (UnsupportedOperationException e) {
+            long ec = ++errorCount;
+            if (ec <= 20) {
+                com.winlator.d2.D2Trace.log("x: unsupported #" + ec + " " + e.getMessage()
+                    + " ext=" + lastExtensionName + " op=" + (opcode & 0xFF)
+                    + " minor=" + (requestData & 0xFF) + " client=" + client.resourceIDBase);
+            }
+            throw e;
         }
 
         return true;

@@ -49,6 +49,44 @@ public class GuestComponent extends EnvironmentComponent {
 
     /** Kills every process still running inside the rootfs (Wine, wineserver, the game). */
     public static void endGuests(File rootfs) {
+        if (rootfs == null) {
+            ended = true;
+            pid = -1;
+            return;
+        }
+        String rootPath = rootfs.getPath();
+        List<Integer> signaled = collectGuestPids(rootPath);
+        for (int p : signaled) {
+            try {
+                Process.sendSignal(p, android.system.OsConstants.SIGTERM);
+            }
+            catch (Exception ignored) {}
+        }
+        if (!signaled.isEmpty()) {
+            long deadline = System.currentTimeMillis() + 500L;
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    Thread.sleep(50L);
+                }
+                catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                if (collectGuestPids(rootPath).isEmpty()) break;
+            }
+            for (int p : collectGuestPids(rootPath)) {
+                try {
+                    Process.sendSignal(p, android.system.OsConstants.SIGKILL);
+                }
+                catch (Exception ignored) {}
+            }
+        }
+        ended = true;
+        pid = -1;
+    }
+
+    private static List<Integer> collectGuestPids(String rootPath) {
+        List<Integer> result = new ArrayList<>();
         for (ProcessHelper.PStat p : ProcessHelper.getChildProcesses()) {
             String cmdline = null;
             try (BufferedReader in = new BufferedReader(new FileReader("/proc/" + p.pid + "/cmdline"))) {
@@ -58,15 +96,11 @@ public class GuestComponent extends EnvironmentComponent {
                 cmdline = sb.toString();
             }
             catch (Exception ignored) {}
-            if (cmdline != null && (cmdline.startsWith(rootfs.getPath()) || cmdline.contains(".exe"))) {
-                try {
-                    Process.sendSignal(p.pid, android.system.OsConstants.SIGTERM);
-                }
-                catch (Exception ignored) {}
+            if (cmdline != null && (cmdline.startsWith(rootPath) || cmdline.contains(".exe"))) {
+                result.add(p.pid);
             }
         }
-        ended = true;
-        pid = -1;
+        return result;
     }
 
     @Override

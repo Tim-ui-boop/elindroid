@@ -31,6 +31,10 @@ public class DRI3Extension extends Extension {
     public static final byte MAJOR_VERSION = 1;
     public static final byte MINOR_VERSION = 0;
     public static volatile long pixmapsCreated;
+    public static volatile long openCalls;
+    public static volatile long bufferFromPixmapCalls;
+    public static volatile long pixmapFromBufferCalls;
+    public static volatile long pixmapFromBuffersCalls;
     private final Callback<Drawable> onDestroyDrawableListener = (drawable) -> {
         ByteBuffer data = drawable.getData();
         SysVSharedMemory.unmapSHMSegment(data, data.capacity());
@@ -74,6 +78,9 @@ public class DRI3Extension extends Extension {
         Drawable drawable = xServer.drawableManager.getDrawable(drawableId);
         if (drawable == null) throw new BadDrawable(drawableId);
 
+        long n = ++openCalls;
+        if (n <= 5) com.winlator.d2.D2Trace.log("dri3: open #" + n + " drawable=" + drawableId + " client=" + client.resourceIDBase);
+
         try (XStreamLock lock = outputStream.lock()) {
             outputStream.writeByte(RESPONSE_CODE_SUCCESS);
             outputStream.writeByte((byte)0);
@@ -100,6 +107,9 @@ public class DRI3Extension extends Extension {
         if (pixmap != null) throw new BadIdChoice(pixmapId);
 
         int fd = inputStream.getAncillaryFd();
+        long n = ++pixmapFromBufferCalls;
+        if (n <= 5) com.winlator.d2.D2Trace.log("dri3: pixmapFromBuffer #" + n + " pix=" + pixmapId + " win=" + windowId
+            + " " + width + "x" + height + " stride=" + stride + " depth=" + depth + " fd=" + fd);
         pixmapFromFd(client, pixmapId, width, height, stride, 0, depth, fd, size);
     }
 
@@ -119,6 +129,10 @@ public class DRI3Extension extends Extension {
         short stride = texture.getStride();
         int nativeHandle = texture.getNativeHandle();
 
+        long n = ++bufferFromPixmapCalls;
+        if (n <= 5) com.winlator.d2.D2Trace.log("dri3: bufferFromPixmap #" + n + " win=" + windowId
+            + " " + content.width + "x" + content.height + " stride=" + stride + " handle=" + nativeHandle
+            + " ptr=" + texture.getHardwareBufferPtr());
         xServer.debugPrint("bufferFromPixmap handle "+nativeHandle+", width "+content.width+", height "+content.height+", stride "+stride);
 
         try (XStreamLock lock = outputStream.lock()) {
@@ -157,6 +171,9 @@ public class DRI3Extension extends Extension {
 
         int fd = inputStream.getAncillaryFd();
         long size = (long)stride * height;
+        long n = ++pixmapFromBuffersCalls;
+        if (n <= 5) com.winlator.d2.D2Trace.log("dri3: pixmapFromBuffers #" + n + " pix=" + pixmapId + " win=" + windowId
+            + " " + width + "x" + height + " stride=" + stride + " off=" + offset + " depth=" + depth + " fd=" + fd);
         pixmapFromFd(client, pixmapId, width, height, stride, offset, depth, fd, size);
     }
 

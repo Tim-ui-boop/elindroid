@@ -26,8 +26,11 @@ import com.winlator.core.EnvVars;
 import com.winlator.winhandler.WinHandler;
 
 import java.io.File;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Runs Elin full screen: the X server view, the touch overlay, a small menu and keyboard toggle.
@@ -39,8 +42,10 @@ public class GameActivity extends AppCompatActivity {
     private VirtualControlsEditor controlsEditor;
     private LinearLayout menu;
     private Button controlsToggleBtn;
+    private Button quitBtn;
     private boolean keyboardShown;
     private volatile boolean destroyed;
+    private final AtomicBoolean quitting = new AtomicBoolean(false);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -175,17 +180,13 @@ public class GameActivity extends AppCompatActivity {
         keyboard.setOnClickListener(v -> toggleKeyboard());
         menu.addView(keyboard);
 
-        Button quit = new Button(this);
-        quit.setText("Quit");
-        quit.setAllCaps(false);
-        quit.setBackgroundColor(Color.TRANSPARENT);
-        quit.setTextColor(Color.WHITE);
-        quit.setOnClickListener(v -> {
-            GuestScreen s = screen;
-            if (s != null) s.destroy();
-            finish();
-        });
-        menu.addView(quit);
+        quitBtn = new Button(this);
+        quitBtn.setText("Quit");
+        quitBtn.setAllCaps(false);
+        quitBtn.setBackgroundColor(Color.TRANSPARENT);
+        quitBtn.setTextColor(Color.WHITE);
+        quitBtn.setOnClickListener(v -> beginQuit());
+        menu.addView(quitBtn);
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(44), Gravity.TOP);
         menu.setLayoutParams(lp);
@@ -235,14 +236,57 @@ public class GameActivity extends AppCompatActivity {
         super.onPause();
     }
 
+    private void beginQuit() {
+        if (!quitting.compareAndSet(false, true)) return;
+        if (quitBtn != null) {
+            quitBtn.setEnabled(false);
+            quitBtn.setText("Exiting…");
+        }
+        if (controlsOverlay != null) controlsOverlay.releaseAll();
+        if (overlay != null) overlay.shutdown();
+        final GuestScreen s = screen;
+        final File rootDir = ElinRuntime.rootDir(this);
+        final CountDownLatch done = new CountDownLatch(1);
+        Thread teardown = new Thread(() -> {
+            try {
+                if (s != null) s.destroy();
+                else GuestComponent.endGuests(rootDir);
+            }
+            finally {
+                done.countDown();
+            }
+        }, "ElinQuit");
+        teardown.setDaemon(true);
+        teardown.start();
+        Thread watcher = new Thread(() -> {
+            try {
+                done.await(3500L, TimeUnit.MILLISECONDS);
+            }
+            catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) finish();
+            });
+        }, "ElinQuitWatch");
+        watcher.setDaemon(true);
+        watcher.start();
+    }
+
     @Override
     protected void onDestroy() {
         destroyed = true;
         if (controlsOverlay != null) controlsOverlay.releaseAll();
         if (overlay != null) overlay.shutdown();
-        if (screen != null) {
-            screen.destroy();
-            com.elindroid.runtime.GuestComponent.endGuests(ElinRuntime.rootDir(this));
+        if (screen != null && quitting.compareAndSet(false, true)) {
+            final GuestScreen s = screen;
+            final File rootDir = ElinRuntime.rootDir(this);
+            Thread t = new Thread(() -> {
+                s.destroy();
+                GuestComponent.endGuests(rootDir);
+            }, "ElinDestroy");
+            t.setDaemon(true);
+            t.start();
         }
         super.onDestroy();
     }

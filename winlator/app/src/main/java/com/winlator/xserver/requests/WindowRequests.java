@@ -310,6 +310,8 @@ public abstract class WindowRequests {
         }
     }
 
+    private static final java.util.concurrent.atomic.AtomicInteger warpLogCount = new java.util.concurrent.atomic.AtomicInteger();
+
     public static void warpPointer(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
         if (client.xServer.isRelativeMouseMovement()) {
             client.skipRequest();
@@ -334,14 +336,24 @@ public abstract class WindowRequests {
             if (!isContained) return;
         }
 
+        int targetX;
+        int targetY;
         if (dstWindow == null) {
-            client.xServer.pointer.setX(client.xServer.pointer.getX() + dstX);
-            client.xServer.pointer.setY(client.xServer.pointer.getY() + dstY);
+            targetX = client.xServer.pointer.getX() + dstX;
+            targetY = client.xServer.pointer.getY() + dstY;
         }
         else {
             short[] localPoint = dstWindow.localPointToRoot(dstX, dstY);
-            client.xServer.pointer.setX(localPoint[0]);
-            client.xServer.pointer.setY(localPoint[1]);
+            targetX = localPoint[0];
+            targetY = localPoint[1];
+        }
+        client.xServer.pointer.setX(targetX);
+        client.xServer.pointer.setY(targetY);
+        int wc = warpLogCount.incrementAndGet();
+        if (wc <= 5) {
+            com.winlator.d2.D2Trace.log("x: warpPointer #" + wc + " client=" + client.resourceIDBase
+                + " dstWin=" + (dstWindow != null ? dstWindow.id : 0)
+                + " -> (" + targetX + "," + targetY + ")");
         }
     }
 

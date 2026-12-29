@@ -494,7 +494,9 @@ public final class ElinRuntime {
         if (gnAudio) {
             // Direct AAudio ALSA ioplug plugin (no daemon, no socket, no android_aserver).
             env.put("ALSA_CONFIG_PATH", root + "/usr/share/alsa/alsa.conf:" + root + "/usr/share/alsa/gamenative.conf");
-            env.put("GNAUDIO_ALSA_DEBUG", "1");
+            // Disable per-write shim stdout logging (GNAUDIO_ALSA_DEBUG=1 flooded elin.log with
+            // 35,000+ lines at ~100/s) and disable Wine trace+mmdevapi spam for smooth audio.
+            // Use default AAudio usage/buffer (GNAUDIO_LOW_LATENCY off) for stability on Adreno 710.
         }
         else {
             env.put("ANDROID_ALSA_SERVER", root + UnixSocketConfig.ALSA_SERVER_PATH);
@@ -570,9 +572,11 @@ public final class ElinRuntime {
             env.put("DXVK_LOG_PATH", "Z:\\home\\xuser\\.config\\dxvk-logs");
         }
         // Keep diagnostics focused on Vulkan/X11/errors without flooding external storage.
+        // Do NOT enable trace+mmdevapi: it prints ~100 lines/s on the audio thread and starves
+        // gamenative-audio's 20 ms AAudio buffer (causing crackling/slowness).
         String wineDebug = "err+module,err+file,err+seh,err+vulkan,err+winediag,warn+vulkan";
         if (isWineAudioDebug(context)) {
-            wineDebug += ",warn+alsa,err+alsa,err+mmdevapi,trace+mmdevapi,err+dsound";
+            wineDebug += ",warn+alsa,err+alsa,err+mmdevapi,err+dsound";
         }
         env.put("WINEDEBUG", wineDebug);
         return env;

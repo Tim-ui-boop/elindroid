@@ -48,6 +48,8 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
     private int copyLoggedGeneration;
     private boolean copyWaitLogged;
     public static volatile long presents;
+    public static volatile long selectInputs;
+    public static volatile long badMatchCount;
 
 
 
@@ -189,7 +191,15 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
         Pixmap pixmap = xServer.pixmapManager.getPixmap(pixmapId);
 
         Drawable content = window.getContent();
-        if (pixmap != null && content.visual.depth != pixmap.drawable.visual.depth) throw new BadMatch();
+        if (pixmap != null) {
+            int cd = content.visual.depth;
+            int pd = pixmap.drawable.visual.depth;
+            boolean compat = (cd == pd) || ((cd == 24 || cd == 32) && (pd == 24 || pd == 32));
+            if (!compat) {
+                badMatchCount++;
+                throw new BadMatch();
+            }
+        }
 
         final int frameTime = 1000000 / 60;
         long ust = System.nanoTime() / 1000L;
@@ -253,6 +263,7 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
         Window window = xServer.windowManager.getWindow(windowId);
         if (window == null) throw new BadWindow(windowId);
 
+        selectInputs++;
         window.removeTag("lastIdleTime");
         GPUImage.createOrObtain(xServer, window.getContent(), true, true);
 

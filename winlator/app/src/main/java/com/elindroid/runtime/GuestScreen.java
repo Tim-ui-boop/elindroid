@@ -181,6 +181,10 @@ public class GuestScreen implements XServerHost {
             heartbeat.scheduleAtFixedRate(() -> {
                 if (destroyed) return;
                 logEvent("heartbeat presents=" + com.winlator.xserver.extensions.PresentExtension.presents
+                    + " sel=" + com.winlator.xserver.extensions.PresentExtension.selectInputs
+                    + " badMatch=" + com.winlator.xserver.extensions.PresentExtension.badMatchCount
+                    + " dri3=" + com.winlator.xserver.extensions.DRI3Extension.pixmapsCreated
+                    + " shm=" + com.winlator.xserver.extensions.MITSHMExtension.putImages
                     + " glFrames=" + com.winlator.renderer.GLRenderer.framesDrawn
                     + " glCtx=" + com.winlator.renderer.GLRenderer.contextGeneration
                     + " glContent=" + com.winlator.d2.D2FrameCounts.glContent.get()
@@ -219,9 +223,30 @@ public class GuestScreen implements XServerHost {
             heartbeat = null;
         }
         if (hb != null) hb.shutdownNow();
+        copyGuestLogs();
         dumpTraceSummary();
         winHandler.stop();
         if (env != null) env.stopEnvironmentComponents();
+    }
+
+    private void copyGuestLogs() {
+        try {
+            File playerLog = new File(ElinRuntime.prefixDir(activity),
+                "drive_c/users/xuser/AppData/LocalLow/Lafrontier/Elin/Player.log");
+            if (playerLog.isFile() && playerLog.length() > 0) {
+                com.winlator.core.FileUtils.copy(playerLog, ElinRuntime.logFile(activity, "Player.log"));
+                logEvent("copied Player.log (" + playerLog.length() + " B)");
+            }
+            File game = ElinRuntime.gameDir(activity);
+            if (game != null) {
+                File bepLog = new File(game, "BepInEx/LogOutput.log");
+                if (bepLog.isFile() && bepLog.length() > 0) {
+                    com.winlator.core.FileUtils.copy(bepLog, ElinRuntime.logFile(activity, "BepInEx-LogOutput.log"));
+                    logEvent("copied BepInEx/LogOutput.log (" + bepLog.length() + " B)");
+                }
+            }
+        }
+        catch (Exception ignored) {}
     }
 
     public boolean onKeyEvent(KeyEvent event) {

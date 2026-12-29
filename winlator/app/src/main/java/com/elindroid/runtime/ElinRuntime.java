@@ -461,8 +461,8 @@ public final class ElinRuntime {
         env.put("ADRENOTOOLS_HOOKS_PATH", root + "/usr/lib");
         env.put("ADRENOTOOLS_DRIVER_NAME", driverName);
         env.put("MESA_VK_WSI_PRESENT_MODE", "mailbox");
-        // Adreno 710/720/722 Turnip (Vauzi) recommends sysmem + WRAPPER_BLIT=1.
-        env.put("TU_DEBUG", "sysmem,noconform");
+        // Adreno 710/720/722 Turnip (Vauzi) recommends sysmem + nolrz + WRAPPER_BLIT=1.
+        env.put("TU_DEBUG", "sysmem,noconform,nolrz");
         env.put("WRAPPER_BLIT", "1");
 
         // DXVK

@@ -15,6 +15,10 @@ for path in glob.glob(os.path.join(root, "com", "winlator", "**", "*.java"), rec
     pkg = re.search(r"^\s*package\s+([\w.]+)\s*;", src, re.M).group(1)
     members = set(re.findall(r"\b(\w+)\s*(?:\(|=\s|;\s*$)", src, re.M))
     members |= set(re.findall(r"\b(\w+)\s*\(", src))
+    # Also capture comma-separated field declarations and enum constants (e.g. Binding.KEY_W).
+    for m_enum in re.finditer(r"\benum\s+\w+\s*\{([^;]+);", src):
+        for tok in re.findall(r"\b([A-Z][A-Z0-9_]*)\b", m_enum.group(1)):
+            members.add(tok)
     for m in re.finditer(r"\b(?:class|interface|enum)\s+(\w+)", src):
         # nested types are reachable as Outer.Inner and Outer.Inner.MEMBER
         for outer in re.finditer(r"(?:class|interface|enum)\s+(\w+)[^{\n]*\{", src[:m.start()]):

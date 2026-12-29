@@ -30,6 +30,7 @@ import java.nio.ByteBuffer;
 public class DRI3Extension extends Extension {
     public static final byte MAJOR_VERSION = 1;
     public static final byte MINOR_VERSION = 0;
+    public static volatile long pixmapsCreated;
     private final Callback<Drawable> onDestroyDrawableListener = (drawable) -> {
         ByteBuffer data = drawable.getData();
         SysVSharedMemory.unmapSHMSegment(data, data.capacity());
@@ -171,6 +172,7 @@ public class DRI3Extension extends Extension {
             if (released != null) xServer.getRenderer().xServerView.queueEvent(released::destroy);
             drawable.setOnDestroyListener(onDestroyDrawableListener);
             xServer.pixmapManager.createPixmap(drawable);
+            pixmapsCreated++;
         }
         finally {
             XConnectorEpoll.closeFd(fd);

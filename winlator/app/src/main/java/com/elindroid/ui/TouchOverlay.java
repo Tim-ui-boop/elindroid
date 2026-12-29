@@ -4,19 +4,23 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 
-import com.winlator.winhandler.MouseEventFlags;
 import com.winlator.winhandler.WinHandler;
 import com.winlator.xserver.Pointer;
 import com.winlator.xserver.XServer;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 /**
- * Basic touch → mouse mapping for a mouse-driven game:
+ * Basic touch -> mouse mapping for a mouse-driven game:
  *   tap          left click
  *   long press   right click (context menu)
  *   drag         move the pointer while the left button is held (drag & drop)
  *   two-finger   move the pointer without clicking (precise hover)
  *   pinch        mouse wheel up/down (zoom)
- * This is the minimal first version; Elin-specific controls come after the game runs.
+ *
+ * All XServer lock/socket calls run off the UI thread on a single ordered executor
+ * so a slow or stalled guest can never trigger an Android Input ANR.
  */
 public class TouchOverlay extends View {
     private static final int LONG_PRESS_MS = 550;
@@ -27,12 +31,18 @@ public class TouchOverlay extends View {
     private final float density;
     private final Runnable longPress;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final ExecutorService inputExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "ElinInput");
+        t.setDaemon(true);
+        return t;
+    });
 
     private int activePointer = -1;
     private float downX, downY, lastX, lastY;
     private boolean moved, longPressed, twoFinger;
     private float pinchDist;
     private boolean dragging;
+    private volatile boolean shutDown;
 
     public TouchOverlay(android.content.Context context, XServer xServer, WinHandler winHandler) {
         super(context);
@@ -50,27 +60,58 @@ public class TouchOverlay extends View {
         setFocusableInTouchMode(true);
     }
 
+    public ExecutorService getInputExecutor() {
+        return inputExecutor;
+    }
+
+    public void shutdown() {
+        shutDown = true;
+        handler.removeCallbacks(longPress);
+        inputExecutor.shutdownNow();
+    }
+
+    private void postInput(Runnable r) {
+        if (shutDown) return;
+        try {
+            inputExecutor.execute(r);
+        }
+        catch (Exception ignored) {}
+    }
+
     private void movePointer(float x, float y) {
         int vw = getWidth(), vh = getHeight();
         int sx = vw > 0 ? Math.round(x * xServer.screenInfo.width / vw) : (int) x;
         int sy = vh > 0 ? Math.round(y * xServer.screenInfo.height / vh) : (int) y;
-        xServer.injectPointerMove(sx, sy);
+        postInput(() -> xServer.injectPointerMove(sx, sy));
+    }
+
+    private void buttonPress(Pointer.Button button) {
+        postInput(() -> xServer.injectPointerButtonPress(button));
+    }
+
+    private void buttonRelease(Pointer.Button button) {
+        postInput(() -> xServer.injectPointerButtonRelease(button));
     }
 
     private void click(Pointer.Button button) {
-        xServer.injectPointerButtonPress(button);
-        xServer.injectPointerButtonRelease(button);
+        postInput(() -> {
+            xServer.injectPointerButtonPress(button);
+            xServer.injectPointerButtonRelease(button);
+        });
     }
 
     private void wheel(int delta) {
         Pointer.Button button = delta > 0 ? Pointer.Button.BUTTON_SCROLL_UP : Pointer.Button.BUTTON_SCROLL_DOWN;
-        xServer.injectPointerButtonPress(button);
-        xServer.injectPointerButtonRelease(button);
+        postInput(() -> {
+            xServer.injectPointerButtonPress(button);
+            xServer.injectPointerButtonRelease(button);
+        });
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        switch (event.getActionMasked()) {
+        int action = event.getActionMasked();
+        switch (action) {
             case MotionEvent.ACTION_DOWN:
                 activePointer = event.getPointerId(0);
                 downX = lastX = event.getX();
@@ -85,7 +126,7 @@ public class TouchOverlay extends View {
                     twoFinger = true;
                     handler.removeCallbacks(longPress);
                     if (dragging) {
-                        xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
+                        buttonRelease(Pointer.Button.BUTTON_LEFT);
                         dragging = false;
                     }
                     pinchDist = distance(event);
@@ -113,7 +154,7 @@ public class TouchOverlay extends View {
                     movePointer(x, y);
                     if (!dragging && !longPressed) {
                         dragging = true;
-                        xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT);
+                        buttonPress(Pointer.Button.BUTTON_LEFT);
                     }
                 }
                 lastX = x;
@@ -127,7 +168,7 @@ public class TouchOverlay extends View {
             case MotionEvent.ACTION_UP:
                 handler.removeCallbacks(longPress);
                 if (dragging) {
-                    xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
+                    buttonRelease(Pointer.Button.BUTTON_LEFT);
                     dragging = false;
                 }
                 else if (!moved && !longPressed) click(Pointer.Button.BUTTON_LEFT);
@@ -136,7 +177,7 @@ public class TouchOverlay extends View {
 
             case MotionEvent.ACTION_CANCEL:
                 handler.removeCallbacks(longPress);
-                if (dragging) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
+                if (dragging) buttonRelease(Pointer.Button.BUTTON_LEFT);
                 dragging = false;
                 twoFinger = false;
                 activePointer = -1;

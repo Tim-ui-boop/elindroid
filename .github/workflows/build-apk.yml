@@ -54,19 +54,45 @@ jobs:
           bash build-runtime.sh
           ls -lh ../winlator/app/src/main/assets/elindroid/
 
-      - name: Create debug keystore (CI only, not committed)
+      - name: Set up signing keystore (persistent secret, ephemeral fallback for PRs)
         working-directory: winlator
+        env:
+          ELIN_KEYSTORE_B64: ${{ secrets.ELIN_KEYSTORE_B64 }}
         run: |
           mkdir -p signing
-          keytool -genkeypair -v -keystore signing/debug.keystore -storetype PKCS12 \
-            -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          if [ -n "$ELIN_KEYSTORE_B64" ]; then
+            printf '%s' "$ELIN_KEYSTORE_B64" | base64 -d > signing/release.jks
+            echo "USING_PERSISTENT_KEY=true" >> "$GITHUB_ENV"
+            echo "Using persistent release signing key."
+          else
+            keytool -genkeypair -v -keystore signing/debug.keystore -storetype PKCS12 \
+              -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "USING_PERSISTENT_KEY=false" >> "$GITHUB_ENV"
+            echo "No signing secret present; using ephemeral debug key (PR fallback)."
+          fi
 
       - name: Build release APK
         working-directory: winlator
+        env:
+          ELIN_KEYSTORE_PASSWORD: ${{ secrets.ELIN_KEYSTORE_PASSWORD }}
+          ELIN_KEY_ALIAS: ${{ secrets.ELIN_KEY_ALIAS }}
+          ELIN_KEY_PASSWORD: ${{ secrets.ELIN_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease
+          ARGS=(
+            "-PelinVersionCode=${{ github.run_number }}"
+            "-PelinVersionName=0.1.${{ github.run_number }}"
+          )
+          if [ "$USING_PERSISTENT_KEY" = "true" ]; then
+            ARGS+=(
+              "-PelinKeystore=signing/release.jks"
+              "-PelinStorePassword=$ELIN_KEYSTORE_PASSWORD"
+              "-PelinKeyAlias=$ELIN_KEY_ALIAS"
+              "-PelinKeyPassword=$ELIN_KEY_PASSWORD"
+            )
+          fi
+          ./gradlew --no-daemon assembleRelease "${ARGS[@]}"
 
       - name: Report APK size
         run: |

@@ -35,7 +35,10 @@ import java.util.concurrent.Executors;
 public class GameActivity extends AppCompatActivity {
     private GuestScreen screen;
     private TouchOverlay overlay;
+    private VirtualControlsOverlay controlsOverlay;
+    private VirtualControlsEditor controlsEditor;
     private LinearLayout menu;
+    private Button controlsToggleBtn;
     private boolean keyboardShown;
     private volatile boolean destroyed;
 
@@ -53,6 +56,10 @@ public class GameActivity extends AppCompatActivity {
         screen = new GuestScreen(this, root);
         overlay = new TouchOverlay(this, screen.getXServer(), screen.getWinHandler());
         screen.addOverlay(overlay);
+        controlsOverlay = new VirtualControlsOverlay(this, screen.getXServer(), overlay.getInputExecutor());
+        root.addView(controlsOverlay, root.indexOfChild(overlay) + 1, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        controlsEditor = new VirtualControlsEditor(this, root, controlsOverlay);
         buildMenu(root);
 
         final File game = ElinRuntime.gameDir(this);
@@ -87,6 +94,10 @@ public class GameActivity extends AppCompatActivity {
         // Pass argv directly (avoid StringUtils.escapeDOSPath + splitCommand merging "E:\\" and "Elin.exe").
         String dosDir = "E:\\";
         com.winlator.xserver.ScreenInfo si = screen.getXServer().screenInfo;
+        File logDir = ElinRuntime.logFile(this, "unity.log").getParentFile();
+        String unityLogArg = (logDir != null && logDir.getAbsolutePath().startsWith("/storage/emulated/0/Download"))
+            ? "D:\\ElinDroid\\logs\\unity.log"
+            : "Z:\\home\\xuser\\.config\\dxvk-logs\\unity.log";
         String[] command = ElinRuntime.guestCommand(
             si.toString(),
             dosDir,
@@ -94,7 +105,9 @@ public class GameActivity extends AppCompatActivity {
             "-screen-fullscreen", "1",
             "-popupwindow",
             "-screen-width", String.valueOf(si.width),
-            "-screen-height", String.valueOf(si.height)
+            "-screen-height", String.valueOf(si.height),
+            "-force-gfx-direct",
+            "-logFile", unityLogArg
         );
         File log = ElinRuntime.logFile(this, "elin.log");
         File game = ElinRuntime.gameDir(this);
@@ -130,8 +143,33 @@ public class GameActivity extends AppCompatActivity {
         menu.setGravity(Gravity.CENTER_VERTICAL);
         menu.setBackgroundColor(0xAA202020);
 
+        controlsToggleBtn = new Button(this);
+        controlsToggleBtn.setText("Hide Pad");
+        controlsToggleBtn.setAllCaps(false);
+        controlsToggleBtn.setBackgroundColor(Color.TRANSPARENT);
+        controlsToggleBtn.setTextColor(Color.WHITE);
+        controlsToggleBtn.setOnClickListener(v -> {
+            boolean show = !controlsOverlay.isControlsVisible();
+            controlsOverlay.setControlsVisible(show);
+            controlsToggleBtn.setText(show ? "Hide Pad" : "Show Pad");
+        });
+        menu.addView(controlsToggleBtn);
+
+        Button editPad = new Button(this);
+        editPad.setText("Edit Pad");
+        editPad.setAllCaps(false);
+        editPad.setBackgroundColor(Color.TRANSPARENT);
+        editPad.setTextColor(Color.WHITE);
+        editPad.setOnClickListener(v -> {
+            menu.setVisibility(View.GONE);
+            controlsToggleBtn.setText("Hide Pad");
+            controlsEditor.enter();
+        });
+        menu.addView(editPad);
+
         Button keyboard = new Button(this);
         keyboard.setText("Keyboard");
+        keyboard.setAllCaps(false);
         keyboard.setBackgroundColor(Color.TRANSPARENT);
         keyboard.setTextColor(Color.WHITE);
         keyboard.setOnClickListener(v -> toggleKeyboard());
@@ -139,6 +177,7 @@ public class GameActivity extends AppCompatActivity {
 
         Button quit = new Button(this);
         quit.setText("Quit");
+        quit.setAllCaps(false);
         quit.setBackgroundColor(Color.TRANSPARENT);
         quit.setTextColor(Color.WHITE);
         quit.setOnClickListener(v -> {
@@ -159,6 +198,7 @@ public class GameActivity extends AppCompatActivity {
         handle.setTextColor(Color.WHITE);
         handle.setTextSize(18);
         handle.setPadding(dp(10), 0, dp(10), 0);
+        // Keep the top-left ≡ menu handle easy to tap above the controls overlay.
         handle.setOnClickListener(v -> menu.setVisibility(menu.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, dp(36), Gravity.TOP | Gravity.LEFT);
         hp.leftMargin = dp(4);
@@ -190,6 +230,7 @@ public class GameActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        if (controlsOverlay != null) controlsOverlay.releaseAll();
         if (screen != null) screen.pause();
         super.onPause();
     }
@@ -197,6 +238,8 @@ public class GameActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        if (controlsOverlay != null) controlsOverlay.releaseAll();
+        if (overlay != null) overlay.shutdown();
         if (screen != null) {
             screen.destroy();
             com.elindroid.runtime.GuestComponent.endGuests(ElinRuntime.rootDir(this));
@@ -206,6 +249,10 @@ public class GameActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
+        if (controlsEditor != null && controlsEditor.isEditing()) {
+            controlsEditor.exit();
+            return;
+        }
         if (menu.getVisibility() != View.VISIBLE) {
             menu.setVisibility(View.VISIBLE);
             return;

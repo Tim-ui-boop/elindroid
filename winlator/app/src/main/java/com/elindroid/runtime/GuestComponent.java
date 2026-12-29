@@ -127,6 +127,12 @@ public class GuestComponent extends EnvironmentComponent {
                     + " DXVK_LOG_LEVEL=" + envVars.get("DXVK_LOG_LEVEL")
                     + " DXVK_LOG_PATH=" + envVars.get("DXVK_LOG_PATH")
                     + " WINEDEBUG=" + envVars.get("WINEDEBUG") + "\n");
+                w.write("[elindroid " + ts + "] LD_PRELOAD=" + envVars.get("LD_PRELOAD")
+                    + " ANDROID_ALSA_SERVER=" + envVars.get("ANDROID_ALSA_SERVER")
+                    + " ANDROID_ASERVER_USE_SHM=" + envVars.get("ANDROID_ASERVER_USE_SHM")
+                    + " ALSA_CONFIG_PATH=" + envVars.get("ALSA_CONFIG_PATH")
+                    + " ALSA_PLUGIN_DIR=" + envVars.get("ALSA_PLUGIN_DIR")
+                    + " WINEDLLOVERRIDES=" + envVars.get("WINEDLLOVERRIDES") + "\n");
             }
             catch (Exception ignored) {}
         }

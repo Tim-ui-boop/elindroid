@@ -11,6 +11,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/mman.h>
+#include <android/log.h>
 
 #define MIN_REQUEST_LENGTH 5
 #define BUFFER_OFFSET 4
@@ -198,6 +199,9 @@ static int android_aserver_prepare(snd_pcm_ioplug_t* io) {
 
     int res = write(android_aserver->fd, &request_data, request_length + MIN_REQUEST_LENGTH);
     if (res < 0) return -EINVAL;
+
+    __android_log_print(ANDROID_LOG_INFO, "AServer", "prepare rate=%d ch=%d buf=%d shm=%d",
+        io->rate, io->channels, (int)io->buffer_size, android_aserver->use_shm ? 1 : 0);
 
     if (android_aserver->use_shm) {
         if (android_aserver->shm_ptr) {

@@ -111,6 +111,10 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         surfaceWidth = (short)width;
         surfaceHeight = (short)height;
         viewTransformation.update(width, height, xServer.screenInfo.width, xServer.screenInfo.height);
+        com.winlator.d2.D2Trace.log("gl: surface=" + width + "x" + height
+            + " screen=" + xServer.screenInfo.width + "x" + xServer.screenInfo.height
+            + " view=" + viewTransformation.viewWidth + "x" + viewTransformation.viewHeight
+            + " off=" + viewTransformation.viewOffsetX + "," + viewTransformation.viewOffsetY);
         viewportNeedsUpdate = true;
     }
 

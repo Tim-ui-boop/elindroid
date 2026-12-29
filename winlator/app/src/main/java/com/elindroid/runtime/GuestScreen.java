@@ -185,6 +185,9 @@ public class GuestScreen implements XServerHost {
         com.winlator.xserver.extensions.SyncExtension.awaitFenceTimeouts = 0;
         com.winlator.xserver.extensions.MITSHMExtension.putImages = 0;
         com.winlator.xserver.XClientRequestHandler.errorCount = 0;
+        com.winlator.alsaserver.ALSAClientConnectionHandler.connectionCount = 0;
+        com.winlator.alsaserver.ALSARequestHandler.prepareCalls = 0;
+        com.winlator.alsaserver.ALSARequestHandler.writeCalls = 0;
         logEvent("screenInfo=" + xServer.screenInfo.toString() + " forceWindowsFullscreen=true");
         File rootDir = ElinRuntime.rootDir(activity);
         String rootPath = rootDir.getPath();
@@ -221,6 +224,9 @@ public class GuestScreen implements XServerHost {
                     + " glFrames=" + com.winlator.renderer.GLRenderer.framesDrawn
                     + " glCtx=" + com.winlator.renderer.GLRenderer.contextGeneration
                     + " glContent=" + com.winlator.d2.D2FrameCounts.glContent.get()
+                    + " audioC=" + com.winlator.alsaserver.ALSAClientConnectionHandler.connectionCount
+                    + " audioP=" + com.winlator.alsaserver.ALSARequestHandler.prepareCalls
+                    + " audioW=" + com.winlator.alsaserver.ALSARequestHandler.writeCalls
                     + " lastSize=" + com.winlator.xserver.extensions.PresentExtension.lastPresentWidth
                     + "x" + com.winlator.xserver.extensions.PresentExtension.lastPresentHeight);
             }, 5, 5, TimeUnit.SECONDS);

@@ -1,6 +1,7 @@
 package com.winlator.alsaserver;  // Modified by D2Android (changes 2026-10-09 to 2026-11-16).
 
 import android.content.Context;
+import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
@@ -111,25 +112,59 @@ public class ALSAClient {
         frameBytes = (byte)(channels * dataType.byteCount);
         release();
 
-        if (!isValidBufferSize()) return;
+        if (!isValidBufferSize()) {
+            com.winlator.d2.D2Trace.log("audio: prepare invalid buffer ch=" + channels + " fmt=" + dataType + " rate=" + sampleRate + " buf=" + bufferSize + " frameBytes=" + frameBytes);
+            return;
+        }
 
-        audioTrack = buildTrack();
-        com.winlator.d2.D2Telemetry.audioTrack(audioTrack.getState() == AudioTrack.STATE_INITIALIZED);
+        try {
+            audioTrack = buildTrack();
+        }
+        catch (Throwable e) {
+            com.winlator.d2.D2Trace.log("audio: buildTrack FAILED " + e + " ch=" + channels + " fmt=" + dataType + " rate=" + sampleRate + " bufBytes=" + getBufferSizeInBytes());
+            audioTrack = null;
+            return;
+        }
+        int state = audioTrack.getState();
+        com.winlator.d2.D2Trace.log("audio: prepare ch=" + channels + " fmt=" + dataType + " rate=" + sampleRate
+            + " buf=" + bufferSize + " bytes=" + getBufferSizeInBytes()
+            + " state=" + state + " cap=" + audioTrack.getBufferCapacityInFrames());
+        com.winlator.d2.D2Telemetry.audioTrack(state == AudioTrack.STATE_INITIALIZED);
+        if (state != AudioTrack.STATE_INITIALIZED) {
+            audioTrack.release();
+            audioTrack = null;
+            return;
+        }
         startTrack(true);
     }
 
 
     private AudioTrack buildTrack() {
+        int encoding = getPCMEncoding(dataType);
+        int channelMask = getChannelConfig(channels);
         AudioFormat format = new AudioFormat.Builder()
-            .setEncoding(getPCMEncoding(dataType))
+            .setEncoding(encoding)
             .setSampleRate(sampleRate)
-            .setChannelMask(getChannelConfig(channels))
+            .setChannelMask(channelMask)
             .build();
 
+        AudioAttributes attrs = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_GAME)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
+
+        int minBytes = AudioTrack.getMinBufferSize(sampleRate, channelMask, encoding);
+        int bufBytes = getBufferSizeInBytes();
+        if (minBytes > bufBytes) {
+            com.winlator.d2.D2Trace.log("audio: raising track bufBytes " + bufBytes + " -> minBytes " + minBytes);
+            bufBytes = minBytes;
+        }
+
         return new AudioTrack.Builder()
+            .setAudioAttributes(attrs)
             .setPerformanceMode(options.performanceMode)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(getBufferSizeInBytes())
+            .setBufferSizeInBytes(bufBytes)
             .build();
     }
 

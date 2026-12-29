@@ -124,6 +124,15 @@ public class MainActivity extends AppCompatActivity {
         playButton.setOnClickListener(v -> launch());
         layout.addView(playButton);
 
+        android.widget.CheckBox gfxDirectToggle = new android.widget.CheckBox(this);
+        gfxDirectToggle.setText("Single-thread rendering (-force-gfx-direct)");
+        gfxDirectToggle.setChecked(ElinRuntime.isGfxDirect(this));
+        gfxDirectToggle.setOnCheckedChangeListener((buttonView, isChecked) -> ElinRuntime.setGfxDirect(this, isChecked));
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        gp.topMargin = dp(12);
+        layout.addView(gfxDirectToggle, gp);
+
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
         progress.setVisibility(View.GONE);

@@ -2,6 +2,7 @@ package com.elindroid.ui;
 
 import android.content.Intent;
 import android.graphics.Color;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -50,6 +51,12 @@ public class GameActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            WindowManager.LayoutParams wlp = getWindow().getAttributes();
+            wlp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
+            getWindow().setAttributes(wlp);
+        }
         AppUtils.hideSystemUI(this);
         AppUtils.keepScreenOn(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -103,6 +110,7 @@ public class GameActivity extends AppCompatActivity {
         String unityLogArg = (logDir != null && logDir.getAbsolutePath().startsWith("/storage/emulated/0/Download"))
             ? "D:\\ElinDroid\\logs\\unity.log"
             : "Z:\\home\\xuser\\.config\\dxvk-logs\\unity.log";
+        boolean gfxDirect = ElinRuntime.isGfxDirect(this);
         String[] command = ElinRuntime.guestCommand(
             si.toString(),
             dosDir,
@@ -111,7 +119,7 @@ public class GameActivity extends AppCompatActivity {
             "-popupwindow",
             "-screen-width", String.valueOf(si.width),
             "-screen-height", String.valueOf(si.height),
-            "-force-gfx-direct",
+            gfxDirect ? "-force-gfx-direct" : null,
             "-logFile", unityLogArg
         );
         File log = ElinRuntime.logFile(this, "elin.log");
@@ -126,6 +134,7 @@ public class GameActivity extends AppCompatActivity {
                 + " kernel32=" + new File(sys32, "kernel32.dll").exists()
                 + " winedevice=" + new File(sys32, "winedevice.exe").exists()
                 + " fex=" + new File(sys32, "libarm64ecfex.dll").exists() + "\n");
+            w.write("[elindroid] gfxDirect=" + gfxDirect + "\n");
             w.write("[elindroid] WINEDLLPATH=" + env.get("WINEDLLPATH") + "\n");
         }
         catch (Exception ignored) {}

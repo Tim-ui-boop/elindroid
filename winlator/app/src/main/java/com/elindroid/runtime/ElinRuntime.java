@@ -71,6 +71,14 @@ public final class ElinRuntime {
         prefs(context).edit().putString("gameDir", dir.getAbsolutePath()).apply();
     }
 
+    public static boolean isGfxDirect(Context context) {
+        return prefs(context).getBoolean("gfxDirect", false);
+    }
+
+    public static void setGfxDirect(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("gfxDirect", enabled).apply();
+    }
+
     private static String info(Context context, String key) {
         try (java.io.BufferedReader in = new java.io.BufferedReader(
             new java.io.InputStreamReader(context.getAssets().open(INFO_ASSET), "UTF-8"))) {
@@ -307,33 +315,40 @@ public final class ElinRuntime {
             }
         }
 
+        applyRegistryOverrides(prefix);
+    }
+
+    private static void applyRegistryOverrides(File prefix) {
         File userReg = new File(prefix, "user.reg");
-        if (userReg.isFile()) {
-            try (WineRegistryEditor user = new WineRegistryEditor(userReg)) {
-                for (String dll : new String[]{"d3d11", "dxgi", "d3d10core", "d3d9", "d3d8"}) {
-                    user.setStringValue("Software\\Wine\\DllOverrides", dll, "native,builtin");
-                }
-                user.setStringValue("Software\\Wine\\DllOverrides", "dsound", "builtin");
-                user.setStringValue("Software\\Wine\\Drivers", "Audio", "alsa");
-                user.setStringValue("Software\\Wine\\Drivers", "Graphics", "x11");
-                user.setStringValue("Software\\Wine\\X11 Driver", "Decorated", "N");
-                user.setDwordValue("Software\\Wine\\X11 Driver", "ScreenDepth", 32);
-                user.setStringValue("Software\\Wine\\DllOverrides", "libarm64ecfex", "native,builtin");
-                user.setStringValue("Software\\Wine\\DllOverrides", "libwow64fex", "native,builtin");
+        try (WineRegistryEditor user = new WineRegistryEditor(userReg)) {
+            for (String dll : new String[]{"d3d11", "dxgi", "d3d10core", "d3d9", "d3d8"}) {
+                user.setStringValue("Software\\Wine\\DllOverrides", dll, "native,builtin");
             }
-            catch (Exception ignored) {}
+            user.setStringValue("Software\\Wine\\DllOverrides", "dsound", "builtin");
+            user.setStringValue("Software\\Wine\\DllOverrides", "mmdevapi", "builtin");
+            user.setStringValue("Software\\Wine\\DllOverrides", "winepulse", "");
+            user.setStringValue("Software\\Wine\\Drivers", "Audio", "alsa");
+            user.setStringValue("Software\\Wine\\Drivers", "Graphics", "x11");
+            user.setStringValue("Software\\Wine\\X11 Driver", "Decorated", "N");
+            user.setDwordValue("Software\\Wine\\X11 Driver", "ScreenDepth", 32);
+            user.setStringValue("Software\\Wine\\DllOverrides", "libarm64ecfex", "native,builtin");
+            user.setStringValue("Software\\Wine\\DllOverrides", "libwow64fex", "native,builtin");
         }
+        catch (Exception ignored) {}
 
         // Note: Wine 11 reads the ARM64EC/WoW64 emulator DLL name from HODLL /
         // Software\Microsoft\Wow64\amd64|x86 (already baked in prefixPack; ensure it stays set).
         File systemReg = new File(prefix, "system.reg");
-        if (systemReg.isFile()) {
-            try (WineRegistryEditor sys = new WineRegistryEditor(systemReg)) {
-                sys.setStringValue("Software\\Microsoft\\Wow64\\amd64", null, "libarm64ecfex.dll");
-                sys.setStringValue("Software\\Microsoft\\Wow64\\x86", null, "libwow64fex.dll");
-            }
-            catch (Exception ignored) {}
+        try (WineRegistryEditor sys = new WineRegistryEditor(systemReg)) {
+            sys.setStringValue("Software\\Microsoft\\Wow64\\amd64", null, "libarm64ecfex.dll");
+            sys.setStringValue("Software\\Microsoft\\Wow64\\x86", null, "libwow64fex.dll");
+            sys.setStringValue("Software\\Wine\\Drivers", "Audio", "alsa");
+            sys.setStringValue("Software\\Wine\\Drivers", "Graphics", "x11");
+            sys.setStringValue("Software\\Wine\\DllOverrides", "dsound", "builtin");
+            sys.setStringValue("Software\\Wine\\DllOverrides", "mmdevapi", "builtin");
+            sys.setStringValue("Software\\Wine\\DllOverrides", "winepulse", "");
         }
+        catch (Exception ignored) {}
     }
 
     /** Drive letters: C: prefix, Z: rootfs, D: Downloads, E: game folder. */
@@ -360,12 +375,12 @@ public final class ElinRuntime {
         activity.getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
         int nativeW = Math.max(metrics.widthPixels, metrics.heightPixels);
         int nativeH = Math.min(metrics.widthPixels, metrics.heightPixels);
-        // Cap height at 720p while keeping the phone's exact aspect ratio (e.g. 2408x1080 -> 1608x720)
-        // for much faster startup, smaller swapchain copies, and higher FPS on Adreno 710.
+        // Cap height at 720p while keeping the phone's aspect ratio (e.g. 2408x1080 -> 1600x720)
+        // Rounding down ensures the virtual screen never exceeds the physical aspect after cutout inset.
         if (nativeH > 720) {
             int h = 720;
-            int w = Math.round(nativeW * (720f / nativeH));
-            w = (w + 4) & ~7;
+            int w = (int) (nativeW * (720f / nativeH));
+            w = w & ~7;
             if (w < 1280) w = 1280;
             return w + "x" + h;
         }
@@ -471,13 +486,20 @@ public final class ElinRuntime {
         // Frame counts are logged by GuestScreen's heartbeat instead.
         env.put("DXVK_STATE_CACHE_PATH", "Z:\\home\\xuser\\.cache");
         env.put("DXVK_CONFIG_FILE", "Z:\\home\\xuser\\.config\\dxvk.conf");
+        // Prevent Wine from loading winepulse.so (no PulseAudio daemon runs).
+        env.put("WINEDLLOVERRIDES", "winepulse=d");
         File dxvkLogDir = new File(android.os.Environment.getExternalStoragePublicDirectory(
             android.os.Environment.DIRECTORY_DOWNLOADS), "ElinDroid/logs");
         if (dxvkLogDir.isDirectory() || dxvkLogDir.mkdirs()) {
             env.put("DXVK_LOG_PATH", "D:\\ElinDroid\\logs");
+            File shaderDumpDir = new File(dxvkLogDir, "dxvk-shaders");
+            if (shaderDumpDir.isDirectory() || shaderDumpDir.mkdirs()) {
+                env.put("DXVK_SHADER_DUMP_PATH", "D:\\ElinDroid\\logs\\dxvk-shaders");
+            }
         }
         else {
             env.put("DXVK_LOG_PATH", "Z:\\home\\xuser\\.config\\dxvk-logs");
+            env.put("DXVK_SHADER_DUMP_PATH", "Z:\\home\\xuser\\.config\\dxvk-shaders");
         }
         // Keep diagnostics focused on Vulkan/X11/errors without flooding external storage.
         env.put("WINEDEBUG", "err+module,err+file,err+seh,err+vulkan,err+winediag,warn+vulkan");
@@ -497,6 +519,7 @@ public final class ElinRuntime {
         File config = new File(root, "home/xuser/.config");
         config.mkdirs();
         new File(root, "home/xuser/.cache").mkdirs();
+        new File(config, "dxvk-shaders").mkdirs();
         // Tune DXVK for 8-core Snapdragon 6 Gen 1 (4x A78 + 4x A55) and avoid GPL linking stalls on Turnip A710/wrapper.
         String dxvkConf = "d3d11.constantBufferRangeCheck = True\n"
             + "dxvk.numCompilerThreads = 4\n"
@@ -505,5 +528,7 @@ public final class ElinRuntime {
         new File(config, "dxvk-logs").mkdirs();
         if (DriverManager.hasDriver(context) && !DriverManager.isInstalled(context)) DriverManager.install(context);
         refreshDrives(context);
+        // Ensure existing prefixes pick up audio/DLL registry fixes without requiring a prefix reset.
+        applyRegistryOverrides(prefixDir(context));
     }
 }

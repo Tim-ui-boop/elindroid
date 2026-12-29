@@ -4,6 +4,7 @@ import com.winlator.xconnector.ConnectedClient;
 import com.winlator.xconnector.ConnectionHandler;
 
 public class ALSAClientConnectionHandler implements ConnectionHandler {
+    public static volatile int connectionCount;
     private final ALSAClient.Options options;
 
     public ALSAClientConnectionHandler(ALSAClient.Options options) {
@@ -12,6 +13,8 @@ public class ALSAClientConnectionHandler implements ConnectionHandler {
 
     @Override
     public void handleNewConnection(ConnectedClient client) {
+        connectionCount++;
+        com.winlator.d2.D2Trace.log("audio: client connected (#" + connectionCount + ")");
         client.setTag(new ALSAClient(options));
     }
 

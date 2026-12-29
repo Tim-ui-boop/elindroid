@@ -12,6 +12,8 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 
 public class ALSARequestHandler implements RequestHandler {
+    public static volatile int prepareCalls;
+    public static volatile int writeCalls;
 
     private static final int PREPARE_LENGTH = 10;
     private static final int MIN_BUFFER_SIZE_LENGTH = 6;
@@ -44,6 +46,7 @@ public class ALSARequestHandler implements RequestHandler {
 
                 if (inputStream.available() < Math.max(requestLength, PREPARE_LENGTH)) return false;
 
+                prepareCalls++;
                 byte channels = inputStream.readByte();
                 ALSAClient.DataType dataType = toDataType(inputStream.readByte());
                 int sampleRate = inputStream.readInt();
@@ -72,6 +75,7 @@ public class ALSARequestHandler implements RequestHandler {
                 break;
             }
             case RequestCodes.WRITE:
+                writeCalls++;
                 ByteBuffer sharedBuffer = alsaClient.getSharedBuffer();
                 if (sharedBuffer != null) {
                     copySharedBuffer(alsaClient, requestLength, outputStream);

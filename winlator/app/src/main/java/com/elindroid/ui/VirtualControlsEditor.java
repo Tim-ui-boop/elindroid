@@ -74,7 +74,7 @@ public final class VirtualControlsEditor implements VirtualControlsOverlay.Liste
         snapBtn = makeBtn("Snap: ON", v -> {
             boolean next = !overlay.isSnapToGrid();
             overlay.setSnapToGrid(next);
-            snapBtn.setText(next ? "Snap: ON" : "Snap: OFF");
+            ((Button) v).setText(next ? "Snap: ON" : "Snap: OFF");
         });
         bar.addView(snapBtn);
 

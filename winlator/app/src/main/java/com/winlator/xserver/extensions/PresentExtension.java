@@ -265,7 +265,17 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
                         }
                         Texture.setThreadGeneration(copyGeneration);
                         content.setData(null);
-                        content.getTexture().copyFromSource(srcTexture);
+                        Texture dstTexture = content.getTexture();
+                        boolean srcWasAlloc = srcTexture.isAllocated();
+                        boolean dstWasAlloc = dstTexture.isAllocated();
+                        dstTexture.copyFromSource(srcTexture);
+                        if (presents <= 3) {
+                            com.winlator.d2.D2Trace.log("present: copied GPU frame #" + presents
+                                + " srcTex=" + srcTexture.getTextureId() + "(was=" + srcWasAlloc + ")"
+                                + " dstTex=" + dstTexture.getTextureId() + "(was=" + dstWasAlloc + ")"
+                                + " dstIsGpu=" + (dstTexture instanceof GPUImage)
+                                + " glErr=0x" + Integer.toHexString(android.opengl.GLES20.glGetError()));
+                        }
                         content.forceUpdate();
                     }
                 }

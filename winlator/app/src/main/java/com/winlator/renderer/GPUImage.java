@@ -36,6 +36,17 @@ public class GPUImage extends Texture {
         }
     }
 
+    private GPUImage(Drawable owner, int socketFd) {
+        super(owner);
+        hardwareBufferPtr = recvHardwareBufferFromSocket(socketFd);
+    }
+
+    public static GPUImage fromUnixSocket(Drawable owner, int socketFd) {
+        GPUImage img = new GPUImage(owner, socketFd);
+        if (img.hardwareBufferPtr == 0) return null;
+        return img;
+    }
+
     @Override
     public void allocateTexture(short width, short height, ByteBuffer data) {
         if (isAllocated()) return;
@@ -46,6 +57,10 @@ public class GPUImage extends Texture {
         }
         super.allocateTexture(width, height, null);
         imageKHRPtr = createImageKHR(hardwareBufferPtr, textureId);
+        if (imageKHRPtr == 0) {
+            com.winlator.d2.D2Trace.log("gpuimage: createImageKHR FAILED for tex=" + textureId
+                + " " + width + "x" + height + " hb=" + describeHardwareBuffer(hardwareBufferPtr));
+        }
     }
 
     @Override
@@ -111,4 +126,12 @@ public class GPUImage extends Texture {
     private native long createImageKHR(long hardwareBufferPtr, int textureId);
 
     private native void destroyImageKHR(long imageKHRPtr);
+
+    public static native boolean isUnixSocketFd(int fd);
+
+    private native long recvHardwareBufferFromSocket(int socketFd);
+
+    public static native int getLastRecvAhbError();
+
+    public static native String describeHardwareBuffer(long hardwareBufferPtr);
 }

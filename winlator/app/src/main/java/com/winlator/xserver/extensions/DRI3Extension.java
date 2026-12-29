@@ -37,7 +37,9 @@ public class DRI3Extension extends Extension {
     public static volatile long pixmapFromBuffersCalls;
     private final Callback<Drawable> onDestroyDrawableListener = (drawable) -> {
         ByteBuffer data = drawable.getData();
-        if (data != null) SysVSharedMemory.unmapSHMSegment(data, data.capacity());
+        if (data != null && !(drawable.getTexture() instanceof GPUImage)) {
+            SysVSharedMemory.unmapSHMSegment(data, data.capacity());
+        }
     };
 
     private static abstract class ClientOpcodes {
@@ -227,8 +229,44 @@ public class DRI3Extension extends Extension {
 
     private void pixmapFromFd(XClient client, int pixmapId, short width, short height, int stride, int offset, byte depth, int fd, long size, long fdSize, String fdDesc) throws IOException, XRequestError {
         try {
-            if (fd < 0 || width <= 0 || height <= 0 || stride <= 0 || size <= 0) {
+            if (fd < 0 || width <= 0 || height <= 0) {
                 com.winlator.d2.D2Trace.log("dri3: pixmapFromFd invalid args pix=" + pixmapId
+                    + " " + width + "x" + height + " stride=" + stride + " off=" + offset
+                    + " size=" + size + " fd=" + fd + " fdSize=" + fdSize + " fdDesc=" + fdDesc);
+                throw new BadAlloc();
+            }
+
+            // Leegao/GameNative bionic-vulkan-wrapper sends AHardwareBuffer handles via a Unix
+            // socketpair (drm_modifier=1255). Those fds are AF_UNIX sockets, not mmap'able files
+            // (mmap returns ENODEV). Receive the AHardwareBuffer directly instead.
+            if (GPUImage.isUnixSocketFd(fd)) {
+                Drawable drawable = xServer.drawableManager.createDrawable(pixmapId, width, height, depth);
+                if (drawable == null) throw new BadAlloc();
+                GPUImage gpuImage = GPUImage.fromUnixSocket(drawable, fd);
+                if (gpuImage == null) {
+                    int ahbErr = GPUImage.getLastRecvAhbError();
+                    com.winlator.d2.D2Trace.log("dri3: recvAHB FAILED err=" + ahbErr + " pix=" + pixmapId
+                        + " " + width + "x" + height + " stride=" + stride + " depth=" + depth
+                        + " fd=" + fd + " fdDesc=" + fdDesc);
+                    xServer.drawableManager.removeDrawable(pixmapId);
+                    throw new BadAlloc();
+                }
+                drawable.setData(null);
+                final Texture released = drawable.setTexture(gpuImage);
+                if (released != null) xServer.getRenderer().xServerView.queueEvent(released::destroy);
+                xServer.pixmapManager.createPixmap(drawable);
+                pixmapsCreated++;
+                long n = pixmapsCreated;
+                if (n <= 8) {
+                    com.winlator.d2.D2Trace.log("dri3: imported AHB #" + n + " pix=" + pixmapId
+                        + " " + GPUImage.describeHardwareBuffer(gpuImage.getHardwareBufferPtr())
+                        + " fd=" + fd + " fdDesc=" + fdDesc);
+                }
+                return;
+            }
+
+            if (stride <= 0 || size <= 0) {
+                com.winlator.d2.D2Trace.log("dri3: pixmapFromFd invalid stride/size pix=" + pixmapId
                     + " " + width + "x" + height + " stride=" + stride + " off=" + offset
                     + " size=" + size + " fd=" + fd + " fdSize=" + fdSize + " fdDesc=" + fdDesc);
                 throw new BadAlloc();

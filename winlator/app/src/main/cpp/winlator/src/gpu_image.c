@@ -15,7 +15,12 @@
 #include <sys/mman.h>
 #include <fcntl.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <unistd.h>
+#include <errno.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 
 #include "native_handle.h"
 #include "winlator.h"
@@ -64,18 +69,30 @@ int AHardwareBuffer_getFd(AHardwareBuffer* hardwareBuffer) {
 EGLImageKHR createImageKHR(AHardwareBuffer* hardwareBuffer, int textureId) {
     const EGLint attribList[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
 
-
-
+    if (!hardwareBuffer) {
+        __android_log_print(ANDROID_LOG_WARN, "GPUImage", "createImageKHR called with null AHardwareBuffer");
+        return NULL;
+    }
 
     EGLClientBuffer clientBuffer = eglGetNativeClientBufferANDROID(hardwareBuffer);
-    if (!clientBuffer) return NULL;
+    if (!clientBuffer) {
+        __android_log_print(ANDROID_LOG_WARN, "GPUImage", "eglGetNativeClientBufferANDROID failed eglErr=0x%x", eglGetError());
+        return NULL;
+    }
 
     EGLDisplay eglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     EGLImageKHR imageKHR = eglCreateImageKHR(eglDisplay, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, clientBuffer, attribList);
-    if (!imageKHR) return NULL;
+    if (!imageKHR) {
+        __android_log_print(ANDROID_LOG_WARN, "GPUImage", "eglCreateImageKHR failed eglErr=0x%x", eglGetError());
+        return NULL;
+    }
 
     glBindTexture(GL_TEXTURE_2D, textureId);
     glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, imageKHR);
+    GLenum glErr = glGetError();
+    if (glErr != GL_NO_ERROR) {
+        __android_log_print(ANDROID_LOG_WARN, "GPUImage", "glEGLImageTargetTexture2DOES glErr=0x%x tex=%d", glErr, textureId);
+    }
     glBindTexture(GL_TEXTURE_2D, 0);
 
     return imageKHR;
@@ -157,4 +174,83 @@ Java_com_winlator_renderer_GPUImage_destroyImageKHR(JNIEnv *env, jclass obj, jlo
         EGLDisplay eglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
         eglDestroyImageKHR(eglDisplay, imageKHR);
     }
+}
+
+static int lastRecvAhbError = 0;
+
+JNIEXPORT jboolean JNICALL
+Java_com_winlator_renderer_GPUImage_isUnixSocketFd(JNIEnv *env, jclass cls, jint fd) {
+    if (fd < 0) return JNI_FALSE;
+    struct stat st;
+    if (fstat(fd, &st) != 0) return JNI_FALSE;
+    return S_ISSOCK(st.st_mode) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_winlator_renderer_GPUImage_recvHardwareBufferFromSocket(JNIEnv *env, jobject obj, jint fd) {
+    lastRecvAhbError = 0;
+    if (fd < 0) {
+        lastRecvAhbError = -EINVAL;
+        return 0;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISSOCK(st.st_mode)) {
+        lastRecvAhbError = -ENOTSOCK;
+        return 0;
+    }
+
+    // Wait up to 2000ms for the sender to enqueue the AHardwareBuffer handle on the socketpair.
+    struct pollfd pfd = { .fd = fd, .events = POLLIN };
+    int pr;
+    do {
+        pr = poll(&pfd, 1, 2000);
+    } while (pr < 0 && errno == EINTR);
+    if (pr <= 0) {
+        lastRecvAhbError = pr == 0 ? -ETIMEDOUT : -errno;
+        __android_log_print(ANDROID_LOG_WARN, "GPUImage", "poll on AHB socket fd=%d failed: %d", fd, lastRecvAhbError);
+        return 0;
+    }
+
+    AHardwareBuffer* hardwareBuffer = NULL;
+    int rc = AHardwareBuffer_recvHandleFromUnixSocket(fd, &hardwareBuffer);
+    if (rc != 0 || !hardwareBuffer) {
+        lastRecvAhbError = rc != 0 ? rc : -EIO;
+        __android_log_print(ANDROID_LOG_WARN, "GPUImage", "AHardwareBuffer_recvHandleFromUnixSocket(fd=%d) failed rc=%d", fd, rc);
+        return 0;
+    }
+
+    // Unblock sender if it waits on read(sock_fds[0], ..., 1) after flushing DRI3.
+    // Use MSG_NOSIGNAL so a closed peer never kills the process with SIGPIPE.
+    uint8_t ack = 1;
+    (void)send(fd, &ack, 1, MSG_NOSIGNAL);
+
+    AHardwareBuffer_Desc buffDesc = {0};
+    AHardwareBuffer_describe(hardwareBuffer, &buffDesc);
+
+    jclass cls = (*env)->GetObjectClass(env, obj);
+    jmethodID setStride = (*env)->GetMethodID(env, cls, "setStride", "(S)V");
+    if (setStride) (*env)->CallVoidMethod(env, obj, setStride, (jshort)buffDesc.stride);
+
+    __android_log_print(ANDROID_LOG_INFO, "GPUImage",
+                        "imported AHB from socket fd=%d: %ux%u stride=%u fmt=0x%x usage=0x%llx",
+                        fd, buffDesc.width, buffDesc.height, buffDesc.stride, buffDesc.format,
+                        (unsigned long long)buffDesc.usage);
+    return (jlong)hardwareBuffer;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_winlator_renderer_GPUImage_getLastRecvAhbError(JNIEnv *env, jclass cls) {
+    return lastRecvAhbError;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_winlator_renderer_GPUImage_describeHardwareBuffer(JNIEnv *env, jclass cls, jlong hardwareBufferPtr) {
+    char buf[192];
+    AHardwareBuffer* hb = (AHardwareBuffer*)hardwareBufferPtr;
+    if (!hb) return (*env)->NewStringUTF(env, "null");
+    AHardwareBuffer_Desc d = {0};
+    AHardwareBuffer_describe(hb, &d);
+    snprintf(buf, sizeof(buf), "%ux%u stride=%u layers=%u fmt=0x%x usage=0x%llx",
+             d.width, d.height, d.stride, d.layers, d.format, (unsigned long long)d.usage);
+    return (*env)->NewStringUTF(env, buf);
 }

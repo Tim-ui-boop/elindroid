@@ -79,11 +79,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void buildUi() {
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setFillViewport(true);
         layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setGravity(android.view.Gravity.CENTER);
         layout.setPadding(dp(24), dp(24), dp(24), dp(24));
-        setContentView(layout);
+        scroll.addView(layout);
+        setContentView(scroll);
 
         TextView title = new TextView(this);
         title.setText("ElinDroid");
@@ -132,6 +135,66 @@ public class MainActivity extends AppCompatActivity {
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         gp.topMargin = dp(12);
         layout.addView(gfxDirectToggle, gp);
+
+        android.widget.CheckBox gnAudioToggle = new android.widget.CheckBox(this);
+        gnAudioToggle.setText("Direct AAudio (gamenative-audio; off = legacy ALSA)");
+        gnAudioToggle.setChecked(ElinRuntime.useGameNativeAudio(this));
+        gnAudioToggle.setOnCheckedChangeListener((buttonView, isChecked) -> ElinRuntime.setUseGameNativeAudio(this, isChecked));
+        layout.addView(gnAudioToggle, gp);
+
+        android.widget.CheckBox dxvkSarekToggle = new android.widget.CheckBox(this);
+        dxvkSarekToggle.setText("Use DXVK 1.x compatibility (Sarek 1.11.0)");
+        dxvkSarekToggle.setChecked(ElinRuntime.useDxvkSarek(this));
+        dxvkSarekToggle.setOnCheckedChangeListener((buttonView, isChecked) -> ElinRuntime.setUseDxvkSarek(this, isChecked));
+        layout.addView(dxvkSarekToggle, gp);
+
+        android.widget.CheckBox tuDebugToggle = new android.widget.CheckBox(this);
+        tuDebugToggle.setText("Turnip safe mode (sysmem, nolrz)");
+        tuDebugToggle.setChecked(ElinRuntime.useTuDebugSafe(this));
+        tuDebugToggle.setOnCheckedChangeListener((buttonView, isChecked) -> ElinRuntime.setUseTuDebugSafe(this, isChecked));
+        layout.addView(tuDebugToggle, gp);
+
+        android.widget.CheckBox wineAudioDebugToggle = new android.widget.CheckBox(this);
+        wineAudioDebugToggle.setText("Verbose Wine audio log (+mmdevapi, +alsa)");
+        wineAudioDebugToggle.setChecked(ElinRuntime.isWineAudioDebug(this));
+        wineAudioDebugToggle.setOnCheckedChangeListener((buttonView, isChecked) -> ElinRuntime.setWineAudioDebug(this, isChecked));
+        layout.addView(wineAudioDebugToggle, gp);
+
+        final String[] resValues = new String[]{"auto", "1280x720", "1600x900", "1920x1080"};
+        final String[] resLabels = new String[]{
+            "Resolution: Auto (1600x720)",
+            "Resolution: 1280x720 (16:9)",
+            "Resolution: 1600x900 (16:9)",
+            "Resolution: 1920x1080 (16:9)"
+        };
+        android.widget.TextView resLabel = new TextView(this);
+        resLabel.setText("Display resolution:");
+        resLabel.setPadding(0, dp(12), 0, dp(4));
+        layout.addView(resLabel);
+
+        android.widget.Spinner resSpinner = new android.widget.Spinner(this);
+        android.widget.ArrayAdapter<String> resAdapter = new android.widget.ArrayAdapter<>(
+            this, android.R.layout.simple_spinner_dropdown_item, resLabels);
+        resSpinner.setAdapter(resAdapter);
+        String currentRes = ElinRuntime.resolutionMode(this);
+        int selectedRes = 0;
+        for (int i = 0; i < resValues.length; i++) {
+            if (resValues[i].equals(currentRes)) {
+                selectedRes = i;
+                break;
+            }
+        }
+        resSpinner.setSelection(selectedRes);
+        resSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                ElinRuntime.setResolutionMode(MainActivity.this, resValues[position]);
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+        layout.addView(resSpinner, new LinearLayout.LayoutParams(dp(280), LinearLayout.LayoutParams.WRAP_CONTENT));
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);

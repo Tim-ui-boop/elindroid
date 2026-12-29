@@ -286,7 +286,9 @@ def main():
     ap.add_argument("--proton", required=True)
     ap.add_argument("--fex", required=True)
     ap.add_argument("--dxvk", required=True)
+    ap.add_argument("--dxvk-sarek", help="optional DXVK Sarek 1.x arm64ec WCP for A/B testing")
     ap.add_argument("--wrapper", required=True)
+    ap.add_argument("--gnaudio", help="optional gamenative-audio-guest.tzst (direct AAudio ALSA plugin)")
     ap.add_argument("--turnip-zip", help="optional AdrenoTools Turnip zip to bake in")
     ap.add_argument("--out", required=True)
     ap.add_argument("--version", default="3")
@@ -306,6 +308,10 @@ def main():
         "dxvk": args.dxvk,
         "wrapper": args.wrapper,
     }
+    if args.dxvk_sarek:
+        inputs["dxvk_sarek"] = args.dxvk_sarek
+    if args.gnaudio:
+        inputs["gnaudio"] = args.gnaudio
     if args.turnip_zip:
         inputs["turnip_zip"] = args.turnip_zip
     for k, p in inputs.items():
@@ -401,6 +407,19 @@ def main():
     n = extract(inputs["dxvk"], root,
                 lambda p: "opt/elindroid/dxvk/" + p if p in dxvk_keep else None)
     print("DXVK arm64ec: %d files" % n)
+    if args.dxvk_sarek:
+        ns = extract(inputs["dxvk_sarek"], root,
+                     lambda p: "opt/elindroid/dxvk-sarek/" + p if p in dxvk_keep else None)
+        print("DXVK Sarek 1.x arm64ec: %d files" % ns)
+    if args.gnaudio:
+        def gnaudio_select(p):
+            if p == "alsa-lib/libasound_module_pcm_gamenative.so":
+                return "usr/lib/alsa-lib/libasound_module_pcm_gamenative.so"
+            if p == "gamenative.conf":
+                return "usr/share/alsa/gamenative.conf"
+            return None
+        ng = extract(inputs["gnaudio"], root, gnaudio_select)
+        print("gamenative-audio: %d files" % ng)
     if has_prefix_pack:
         for rel in dxvk_keep:
             src = os.path.join(root, "opt/elindroid/dxvk", rel)
@@ -481,12 +500,17 @@ def main():
         p = os.path.join(root, "opt/wine/lib/wine/aarch64-unix", audio_drv)
         print("audio driver %s: %s" % (audio_drv, "present" if os.path.isfile(p) else "missing"))
     for alsa_f in ("usr/lib/alsa-lib/libasound_module_pcm_android_aserver.so",
+                   "usr/lib/alsa-lib/libasound_module_pcm_gamenative.so",
                    "usr/share/alsa/alsa.conf",
+                   "usr/share/alsa/gamenative.conf",
                    "usr/etc/alsa/conf.d/android_aserver.conf",
                    "usr/etc/tls/cert.pem",
                    "usr/lib/libandroid-sysvshm.so",
                    "usr/lib/libandroid-shmem.so"):
         print("check %s: %s" % (alsa_f, "present" if os.path.lexists(os.path.join(root, alsa_f)) else "missing"))
+    if args.dxvk_sarek:
+        print("check opt/elindroid/dxvk-sarek/system32/d3d11.dll: %s" % (
+            "present" if os.path.isfile(os.path.join(root, "opt/elindroid/dxvk-sarek/system32/d3d11.dll")) else "missing"))
 
     # Optional: inspect ELF NEEDED for key bionic libraries in CI log.
     verify_needed(root, [
@@ -495,6 +519,7 @@ def main():
         "usr/lib/libvulkan.so.1.4.315",
         "usr/lib/libandroid-sysvshm.so",
         "usr/lib/alsa-lib/libasound_module_pcm_android_aserver.so",
+        "usr/lib/alsa-lib/libasound_module_pcm_gamenative.so",
         "opt/wine/lib/wine/aarch64-unix/ntdll.so",
         "opt/wine/lib/wine/aarch64-unix/winex11.so",
         "opt/wine/lib/wine/aarch64-unix/winevulkan.so",

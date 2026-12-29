@@ -18,7 +18,17 @@ public class ALSARequestHandler implements RequestHandler {
     private static final int PREPARE_LENGTH = 10;
     private static final int MIN_BUFFER_SIZE_LENGTH = 6;
     private static volatile int closeLogs;
+    private static volatile int prepareLogs;
+    private static volatile int minBufLogs;
+    private static volatile int writeLogs;
     private int maxSHMemoryId = 0;
+
+    public static void resetLogs() {
+        closeLogs = 0;
+        prepareLogs = 0;
+        minBufLogs = 0;
+        writeLogs = 0;
+    }
 
     @Override
     public boolean handleRequest(ConnectedClient client) throws IOException {
@@ -69,6 +79,12 @@ public class ALSARequestHandler implements RequestHandler {
                     break;
                 }
 
+                if (prepareLogs < 10) {
+                    prepareLogs++;
+                    com.winlator.d2.D2Trace.log("audio: req PREPARE (#" + prepareLogs + ") reqLen=" + requestLength
+                        + " ch=" + channels + " fmt=" + dataType + " rate=" + sampleRate + " buf=" + bufferSize);
+                }
+
                 alsaClient.setChannels(channels);
                 alsaClient.setDataType(dataType);
                 alsaClient.setSampleRate(sampleRate);
@@ -80,6 +96,12 @@ public class ALSARequestHandler implements RequestHandler {
             }
             case RequestCodes.WRITE:
                 writeCalls++;
+                if (writeLogs < 5) {
+                    writeLogs++;
+                    com.winlator.d2.D2Trace.log("audio: req WRITE (#" + writeLogs + ") reqLen=" + requestLength
+                        + " shm=" + (alsaClient.getSharedBuffer() != null)
+                        + " ptr=" + alsaClient.pointer());
+                }
                 ByteBuffer sharedBuffer = alsaClient.getSharedBuffer();
                 if (sharedBuffer != null) {
                     copySharedBuffer(alsaClient, requestLength, outputStream);
@@ -111,6 +133,11 @@ public class ALSARequestHandler implements RequestHandler {
 
                 int minBufferSize = dataType == null ? 0 :
                     ALSAClient.latencyMillisToBufferSize(alsaClient.options.latencyMillis, channels, dataType, sampleRate);
+                if (minBufLogs < 10) {
+                    minBufLogs++;
+                    com.winlator.d2.D2Trace.log("audio: req MIN_BUFFER_SIZE (#" + minBufLogs + ") reqLen=" + requestLength
+                        + " ch=" + channels + " fmt=" + dataType + " rate=" + sampleRate + " -> " + minBufferSize);
+                }
 
                 try (XStreamLock lock = outputStream.lock()) {
                     outputStream.writeInt(minBufferSize);

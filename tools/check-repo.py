@@ -61,7 +61,7 @@ for path in ["winlator/app/src/main/AndroidManifest.xml"] + glob.glob("winlator/
             continue
         if name not in defined:
             errors.append(f"{path}: unresolved @{kind}/{name}")
-    for kind, name in re.findall(r'R\.(string|drawable|layout|id|xml|color)\.(\w+)', text):
+    for kind, name in re.findall(r'(?<!android\.)R\.(string|drawable|layout|id|xml|color)\.(\w+)', text):
         if name not in defined:
             errors.append(f"{path}: unresolved R.{kind}.{name}")
 

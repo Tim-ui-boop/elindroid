@@ -79,6 +79,46 @@ public final class ElinRuntime {
         prefs(context).edit().putBoolean("gfxDirect", enabled).apply();
     }
 
+    public static boolean useGameNativeAudio(Context context) {
+        return prefs(context).getBoolean("useGameNativeAudio", true);
+    }
+
+    public static void setUseGameNativeAudio(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("useGameNativeAudio", enabled).apply();
+    }
+
+    public static boolean useDxvkSarek(Context context) {
+        return prefs(context).getBoolean("useDxvkSarek", false);
+    }
+
+    public static void setUseDxvkSarek(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("useDxvkSarek", enabled).apply();
+    }
+
+    public static boolean useTuDebugSafe(Context context) {
+        return prefs(context).getBoolean("useTuDebugSafe", true);
+    }
+
+    public static void setUseTuDebugSafe(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("useTuDebugSafe", enabled).apply();
+    }
+
+    public static String resolutionMode(Context context) {
+        return prefs(context).getString("resolutionMode", "auto");
+    }
+
+    public static void setResolutionMode(Context context, String mode) {
+        prefs(context).edit().putString("resolutionMode", mode == null ? "auto" : mode).apply();
+    }
+
+    public static boolean isWineAudioDebug(Context context) {
+        return prefs(context).getBoolean("wineAudioDebug", true);
+    }
+
+    public static void setWineAudioDebug(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("wineAudioDebug", enabled).apply();
+    }
+
     private static String info(Context context, String key) {
         try (java.io.BufferedReader in = new java.io.BufferedReader(
             new java.io.InputStreamReader(context.getAssets().open(INFO_ASSET), "UTF-8"))) {
@@ -109,7 +149,9 @@ public final class ElinRuntime {
         return installed != null && installed.trim().equals(bundled)
             && new File(root, "opt/wine/bin/wine").isFile()
             && new File(root, "usr/lib/libvulkan_wrapper.so").isFile()
-            && new File(root, "opt/elindroid/fex/libarm64ecfex.dll").isFile();
+            && new File(root, "opt/elindroid/fex/libarm64ecfex.dll").isFile()
+            && new File(root, "opt/elindroid/dxvk-sarek/system32/d3d11.dll").isFile()
+            && new File(root, "usr/lib/alsa-lib/libasound_module_pcm_gamenative.so").isFile();
     }
 
     public static void install(final Context context, final Progress progress) throws IOException {
@@ -170,6 +212,8 @@ public final class ElinRuntime {
         if (unixFiles != null) for (File u : unixFiles) if (u.isFile()) FileUtils.chmod(u, 0755);
         File alsaPlugin = new File(root, "usr/lib/alsa-lib/libasound_module_pcm_android_aserver.so");
         if (alsaPlugin.isFile()) FileUtils.chmod(alsaPlugin, 0755);
+        File gnAudioPlugin = new File(root, "usr/lib/alsa-lib/libasound_module_pcm_gamenative.so");
+        if (gnAudioPlugin.isFile()) FileUtils.chmod(gnAudioPlugin, 0755);
         File usrLib = new File(root, "usr/lib");
         File[] libs = usrLib.listFiles();
         if (libs != null) for (File l : libs) if (l.isFile() && l.getName().contains(".so")) FileUtils.chmod(l, 0755);
@@ -259,6 +303,24 @@ public final class ElinRuntime {
         if (!FileUtils.copy(src, dst)) throw new IOException("cannot copy " + src.getName());
     }
 
+    private static void syncDxvkDlls(File root, File prefix, boolean useSarek) throws IOException {
+        File windows = new File(prefix, "drive_c/windows");
+        File sys32 = new File(windows, "system32");
+        File syswow64 = new File(windows, "syswow64");
+        sys32.mkdirs();
+        syswow64.mkdirs();
+        File dxvk = new File(root, useSarek ? "opt/elindroid/dxvk-sarek" : "opt/elindroid/dxvk");
+        if (!dxvk.isDirectory()) dxvk = new File(root, "opt/elindroid/dxvk");
+        for (String dll : new String[]{"d3d11", "dxgi", "d3d10core", "d3d9", "d3d8"}) {
+            File f = new File(dxvk, "system32/" + dll + ".dll");
+            File dst = new File(sys32, dll + ".dll");
+            if (f.isFile() && (!dst.isFile() || dst.length() != f.length())) copyFile(f, dst);
+            File f32 = new File(dxvk, "syswow64/" + dll + ".dll");
+            File dst32 = new File(syswow64, dll + ".dll");
+            if (f32.isFile() && (!dst32.isFile() || dst32.length() != f32.length())) copyFile(f32, dst32);
+        }
+    }
+
     static void configurePrefix(Context context) throws IOException {
         File root = rootDir(context);
         File prefix = prefixDir(context);
@@ -287,15 +349,7 @@ public final class ElinRuntime {
         }
 
         // DXVK arm64ec: 64-bit for Elin, 32-bit for helpers (skip copying if already pre-baked and same size).
-        File dxvk = new File(root, "opt/elindroid/dxvk");
-        for (String dll : new String[]{"d3d11", "dxgi", "d3d10core", "d3d9", "d3d8"}) {
-            File f = new File(dxvk, "system32/" + dll + ".dll");
-            File dst = new File(sys32, dll + ".dll");
-            if (f.isFile() && (!dst.isFile() || dst.length() != f.length())) copyFile(f, dst);
-            File f32 = new File(dxvk, "syswow64/" + dll + ".dll");
-            File dst32 = new File(syswow64, dll + ".dll");
-            if (f32.isFile() && (!dst32.isFile() || dst32.length() != f32.length())) copyFile(f32, dst32);
-        }
+        syncDxvkDlls(root, prefix, useDxvkSarek(context));
 
         FileUtils.writeString(new File(prefix, ".update-timestamp"), "disable\n");
 
@@ -371,6 +425,10 @@ public final class ElinRuntime {
     }
 
     public static String screenSize(android.app.Activity activity) {
+        String mode = resolutionMode(activity);
+        if ("1280x720".equals(mode) || "1600x900".equals(mode) || "1600x720".equals(mode) || "1920x1080".equals(mode)) {
+            return mode;
+        }
         android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
         activity.getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
         int nativeW = Math.max(metrics.widthPixels, metrics.heightPixels);
@@ -385,6 +443,12 @@ public final class ElinRuntime {
             return w + "x" + h;
         }
         return nativeW + "x" + nativeH;
+    }
+
+    public static boolean isGameNativeAudioAvailable(Context context) {
+        File root = rootDir(context);
+        return new File(root, "usr/lib/alsa-lib/libasound_module_pcm_gamenative.so").isFile()
+            && new File(root, "usr/share/alsa/gamenative.conf").isFile();
     }
 
     public static String[] guestCommand(String screenSize, String dosDir, String program, String... args) {
@@ -426,9 +490,17 @@ public final class ElinRuntime {
 
         // X11 / SysVSHM / ALSA IPC sockets.
         env.put("ANDROID_SYSVSHM_SERVER", root + UnixSocketConfig.SYSVSHM_SERVER_PATH);
-        env.put("ANDROID_ALSA_SERVER", root + UnixSocketConfig.ALSA_SERVER_PATH);
-        env.put("ANDROID_ASERVER_USE_SHM", "true");
-        env.put("ALSA_CONFIG_PATH", root + "/usr/share/alsa/alsa.conf:" + root + "/usr/etc/alsa/conf.d/android_aserver.conf");
+        boolean gnAudio = useGameNativeAudio(context) && isGameNativeAudioAvailable(context);
+        if (gnAudio) {
+            // Direct AAudio ALSA ioplug plugin (no daemon, no socket, no android_aserver).
+            env.put("ALSA_CONFIG_PATH", root + "/usr/share/alsa/alsa.conf:" + root + "/usr/share/alsa/gamenative.conf");
+            env.put("GNAUDIO_ALSA_DEBUG", "1");
+        }
+        else {
+            env.put("ANDROID_ALSA_SERVER", root + UnixSocketConfig.ALSA_SERVER_PATH);
+            env.put("ANDROID_ASERVER_USE_SHM", "true");
+            env.put("ALSA_CONFIG_PATH", root + "/usr/share/alsa/alsa.conf:" + root + "/usr/etc/alsa/conf.d/android_aserver.conf");
+        }
         env.put("ALSA_PLUGIN_DIR", root + "/usr/lib/alsa-lib");
 
         // Fonts, XDG, and TLS certs (Android 14 APEX cert store isn't scanned by Wine).
@@ -477,7 +549,8 @@ public final class ElinRuntime {
         env.put("ADRENOTOOLS_DRIVER_NAME", driverName);
         env.put("MESA_VK_WSI_PRESENT_MODE", "mailbox");
         // Adreno 710/720/722 Turnip (Vauzi) recommends sysmem + nolrz + WRAPPER_BLIT=1.
-        env.put("TU_DEBUG", "sysmem,noconform,nolrz");
+        // Allow toggling off sysmem/nolrz to A/B test UI stencil/mask rendering on the Title menu.
+        env.put("TU_DEBUG", useTuDebugSafe(context) ? "sysmem,noconform,nolrz" : "noconform");
         env.put("WRAPPER_BLIT", "1");
 
         // DXVK
@@ -497,7 +570,11 @@ public final class ElinRuntime {
             env.put("DXVK_LOG_PATH", "Z:\\home\\xuser\\.config\\dxvk-logs");
         }
         // Keep diagnostics focused on Vulkan/X11/errors without flooding external storage.
-        env.put("WINEDEBUG", "err+module,err+file,err+seh,err+vulkan,err+winediag,warn+vulkan");
+        String wineDebug = "err+module,err+file,err+seh,err+vulkan,err+winediag,warn+vulkan";
+        if (isWineAudioDebug(context)) {
+            wineDebug += ",warn+alsa,err+alsa,err+mmdevapi,trace+mmdevapi,err+dsound";
+        }
+        env.put("WINEDEBUG", wineDebug);
         return env;
     }
 
@@ -522,6 +599,7 @@ public final class ElinRuntime {
         new File(config, "dxvk-logs").mkdirs();
         if (DriverManager.hasDriver(context) && !DriverManager.isInstalled(context)) DriverManager.install(context);
         refreshDrives(context);
+        syncDxvkDlls(root, prefixDir(context), useDxvkSarek(context));
         // Ensure existing prefixes pick up audio/DLL registry fixes without requiring a prefix reset.
         applyRegistryOverrides(prefixDir(context));
     }

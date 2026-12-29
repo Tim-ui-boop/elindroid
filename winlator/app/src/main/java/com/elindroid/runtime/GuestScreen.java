@@ -69,14 +69,18 @@ public class GuestScreen implements XServerHost {
         catch (Exception ignored) {}
     }
 
-    private void dumpTraceSummary() {
-        // Flush D2Trace to its own file so nothing gets crowded out by dropped input events.
+    private void flushTraceFile(boolean logSize) {
         try {
             File traceFile = ElinRuntime.logFile(activity, "trace.log");
             com.winlator.d2.D2Trace.writeTo(traceFile);
-            logEvent("wrote trace.log (" + traceFile.length() + " B)");
+            if (logSize) logEvent("wrote trace.log (" + traceFile.length() + " B)");
         }
         catch (Exception ignored) {}
+    }
+
+    private void dumpTraceSummary() {
+        // Flush D2Trace to its own file so nothing gets crowded out by dropped input events.
+        flushTraceFile(true);
         String snap = com.winlator.d2.D2Trace.snapshot();
         if (snap == null || snap.isEmpty()) return;
         String[] lines = snap.split("\n");
@@ -188,7 +192,15 @@ public class GuestScreen implements XServerHost {
         com.winlator.alsaserver.ALSAClientConnectionHandler.connectionCount = 0;
         com.winlator.alsaserver.ALSARequestHandler.prepareCalls = 0;
         com.winlator.alsaserver.ALSARequestHandler.writeCalls = 0;
+        com.winlator.alsaserver.ALSARequestHandler.resetLogs();
         com.winlator.alsaserver.ALSAClient.resetStats();
+        boolean gnAudio = ElinRuntime.useGameNativeAudio(activity) && ElinRuntime.isGameNativeAudioAvailable(activity);
+        com.winlator.d2.D2Trace.log("session start screen=" + xServer.screenInfo.toString()
+            + " gnAudio=" + gnAudio
+            + " dxvkSarek=" + ElinRuntime.useDxvkSarek(activity)
+            + " tuSafe=" + ElinRuntime.useTuDebugSafe(activity)
+            + " gfxDirect=" + ElinRuntime.isGfxDirect(activity));
+        flushTraceFile(false);
         logEvent("screenInfo=" + xServer.screenInfo.toString() + " forceWindowsFullscreen=true");
         File rootDir = ElinRuntime.rootDir(activity);
         String rootPath = rootDir.getPath();
@@ -196,10 +208,16 @@ public class GuestScreen implements XServerHost {
         newEnv.addComponent(new SysVSharedMemoryComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.SYSVSHM_SERVER_PATH)));
         newEnv.addComponent(new XServerComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.XSERVER_PATH)));
         newEnv.addComponent(new NetworkInfoUpdateComponent());
-        ALSAClient.Options audioOptions = new ALSAClient.Options();
-        audioOptions.latencyMillis = 40;
-        audioOptions.performanceMode = android.media.AudioTrack.PERFORMANCE_MODE_NONE;
-        newEnv.addComponent(new ALSAServerComponent(UnixSocketConfig.create(rootPath, UnixSocketConfig.ALSA_SERVER_PATH), audioOptions));
+        if (gnAudio) {
+            logEvent("audio backend=gamenative-audio (AAudio direct; skipping ALSAServerComponent)");
+        }
+        else {
+            logEvent("audio backend=android_aserver (AudioTrack socket bridge)");
+            ALSAClient.Options audioOptions = new ALSAClient.Options();
+            audioOptions.latencyMillis = 40;
+            audioOptions.performanceMode = android.media.AudioTrack.PERFORMANCE_MODE_NONE;
+            newEnv.addComponent(new ALSAServerComponent(UnixSocketConfig.create(rootPath, UnixSocketConfig.ALSA_SERVER_PATH), audioOptions));
+        }
         newEnv.addComponent(guest = new GuestComponent(rootDir, workDir, command, env, onEnded, outputFile));
         // Note: GuestScreen.destroy() stops `guest` explicitly before env.stopEnvironmentComponents().
         synchronized (this) {
@@ -243,6 +261,8 @@ public class GuestScreen implements XServerHost {
                     + "/" + com.winlator.alsaserver.ALSAClient.drainCalls + "/" + com.winlator.alsaserver.ALSAClient.releaseCalls
                     + " lastSize=" + com.winlator.xserver.extensions.PresentExtension.lastPresentWidth
                     + "x" + com.winlator.xserver.extensions.PresentExtension.lastPresentHeight);
+                // Flush trace.log periodically so it is never stale if the app is killed or swiped away.
+                flushTraceFile(false);
             }, 5, 5, TimeUnit.SECONDS);
         }
     }
@@ -261,6 +281,7 @@ public class GuestScreen implements XServerHost {
     public void pause() {
         XEnvironment env = environment;
         if (env == null) return;
+        flushTraceFile(false);
         env.onPause();
         xServerView.onPause();
     }

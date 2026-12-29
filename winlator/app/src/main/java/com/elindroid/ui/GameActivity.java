@@ -134,7 +134,12 @@ public class GameActivity extends AppCompatActivity {
                 + " kernel32=" + new File(sys32, "kernel32.dll").exists()
                 + " winedevice=" + new File(sys32, "winedevice.exe").exists()
                 + " fex=" + new File(sys32, "libarm64ecfex.dll").exists() + "\n");
-            w.write("[elindroid] gfxDirect=" + gfxDirect + "\n");
+            w.write("[elindroid] gfxDirect=" + gfxDirect
+                + " gnAudio=" + (ElinRuntime.useGameNativeAudio(this) && ElinRuntime.isGameNativeAudioAvailable(this))
+                + " dxvkSarek=" + ElinRuntime.useDxvkSarek(this)
+                + " tuSafe=" + ElinRuntime.useTuDebugSafe(this)
+                + " screen=" + si.toString()
+                + " wineAudioDebug=" + ElinRuntime.isWineAudioDebug(this) + "\n");
             w.write("[elindroid] WINEDLLPATH=" + env.get("WINEDLLPATH") + "\n");
         }
         catch (Exception ignored) {}

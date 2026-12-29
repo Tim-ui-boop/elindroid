@@ -132,6 +132,7 @@ public class GuestComponent extends EnvironmentComponent {
                     + " ANDROID_ASERVER_USE_SHM=" + envVars.get("ANDROID_ASERVER_USE_SHM")
                     + " ALSA_CONFIG_PATH=" + envVars.get("ALSA_CONFIG_PATH")
                     + " ALSA_PLUGIN_DIR=" + envVars.get("ALSA_PLUGIN_DIR")
+                    + " GNAUDIO_ALSA_DEBUG=" + envVars.get("GNAUDIO_ALSA_DEBUG")
                     + " WINEDLLOVERRIDES=" + envVars.get("WINEDLLOVERRIDES") + "\n");
             }
             catch (Exception ignored) {}

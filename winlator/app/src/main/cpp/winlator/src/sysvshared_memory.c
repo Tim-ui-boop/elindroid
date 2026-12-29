@@ -6,6 +6,8 @@
 #include <unistd.h>
 #include <string.h>
 #include <fcntl.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <stdbool.h>
 #include <pthread.h>
 #include <sys/ipc.h>
@@ -72,11 +74,63 @@ Java_com_winlator_sysvshm_SysVSharedMemory_ashmemCreateRegion(JNIEnv *env, jobje
     return ashmemCreateRegion(name, size);
 }
 
+static __thread int lastMapErrno = 0;
+
 JNIEXPORT jobject JNICALL
 Java_com_winlator_sysvshm_SysVSharedMemory_mapSHMSegment(JNIEnv *env, jobject obj, jint fd, jlong size, jint offset, jboolean readonly) {
+    if (fd < 0 || size <= 0) {
+        lastMapErrno = EINVAL;
+        return NULL;
+    }
+    errno = 0;
     char *data = mmap(NULL, size, readonly ? PROT_READ : PROT_WRITE | PROT_READ, MAP_SHARED, fd, offset);
-    if (data == MAP_FAILED) return NULL;
+    if (data == MAP_FAILED) {
+        lastMapErrno = errno;
+        __android_log_print(ANDROID_LOG_WARN, "SysVSHM", "mmap failed fd=%d size=%lld off=%d ro=%d errno=%d (%s)",
+                            fd, (long long)size, offset, readonly ? 1 : 0, lastMapErrno, strerror(lastMapErrno));
+        return NULL;
+    }
+    lastMapErrno = 0;
     return (*env)->NewDirectByteBuffer(env, data, size);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_winlator_sysvshm_SysVSharedMemory_getLastMapErrno(JNIEnv *env, jclass cls) {
+    return lastMapErrno;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_winlator_sysvshm_SysVSharedMemory_getFdSize(JNIEnv *env, jclass cls, jint fd) {
+    if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd, &st) == 0 && st.st_size > 0) return (jlong)st.st_size;
+    off_t cur = lseek(fd, 0, SEEK_CUR);
+    if (cur >= 0) {
+        off_t end = lseek(fd, 0, SEEK_END);
+        lseek(fd, cur, SEEK_SET);
+        if (end >= 0) return (jlong)end;
+    }
+    return fstat(fd, &st) == 0 ? (jlong)st.st_size : -1;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_winlator_sysvshm_SysVSharedMemory_describeFd(JNIEnv *env, jclass cls, jint fd) {
+    char procPath[64];
+    char target[256];
+    if (fd < 0) return (*env)->NewStringUTF(env, "invalid");
+    snprintf(procPath, sizeof(procPath), "/proc/self/fd/%d", fd);
+    ssize_t len = readlink(procPath, target, sizeof(target) - 1);
+    if (len > 0) {
+        target[len] = '\0';
+        return (*env)->NewStringUTF(env, target);
+    }
+    struct stat st;
+    if (fstat(fd, &st) == 0) {
+        snprintf(target, sizeof(target), "mode=0%o size=%lld", (unsigned int)st.st_mode, (long long)st.st_size);
+        return (*env)->NewStringUTF(env, target);
+    }
+    snprintf(target, sizeof(target), "err=%d", errno);
+    return (*env)->NewStringUTF(env, target);
 }
 
 JNIEXPORT void JNICALL

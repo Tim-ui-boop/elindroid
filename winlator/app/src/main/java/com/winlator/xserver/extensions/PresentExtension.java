@@ -49,6 +49,7 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
     private boolean copyWaitLogged;
     public static volatile long presents;
     public static volatile long selectInputs;
+    public static volatile long queryCapabilitiesCalls;
     public static volatile long badMatchCount;
 
 
@@ -63,6 +64,7 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
         private static final byte QUERY_VERSION = 0;
         private static final byte PRESENT_PIXMAP = 1;
         private static final byte SELECT_INPUT = 3;
+        private static final byte QUERY_CAPABILITIES = 4;
     }
 
     private static class PresentEvent {
@@ -164,6 +166,21 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
         }
     }
 
+    private void queryCapabilities(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
+        int target = inputStream.readInt();
+        long n = ++queryCapabilitiesCalls;
+        if (n <= 5) com.winlator.d2.D2Trace.log("present: queryCapabilities #" + n + " target=" + target + " client=" + client.resourceIDBase);
+
+        try (XStreamLock lock = outputStream.lock()) {
+            outputStream.writeByte(RESPONSE_CODE_SUCCESS);
+            outputStream.writeByte((byte)0);
+            outputStream.writeShort(client.getSequenceNumber());
+            outputStream.writeInt(0);
+            outputStream.writeInt(0);
+            outputStream.writePad(20);
+        }
+    }
+
     private void createCopyEGLContext(XClient client) {
         eglContextPtr = GPUHelper.createOffscreenEGLContext(true);
         client.addOnDestroyListener((unused) -> {
@@ -216,6 +233,14 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
             }
             if (pixmap != null) {
                 Texture srcTexture = pixmap.drawable.getTexture();
+                if (presents == 1) {
+                    com.winlator.d2.D2Trace.log("present: FIRST FRAME win=" + windowId
+                        + " pix=" + pixmapId + " " + pixmap.drawable.width + "x" + pixmap.drawable.height
+                        + " off=" + xOff + "," + yOff
+                        + " dst=" + content.width + "x" + content.height
+                        + " gpu=" + (srcTexture instanceof GPUImage)
+                        + " data=" + (pixmap.drawable.getData() != null));
+                }
                 if (srcTexture instanceof GPUImage) {
 
 
@@ -316,6 +341,9 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
                 try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER)) {
                     selectInput(client, inputStream, outputStream);
                 }
+                break;
+            case ClientOpcodes.QUERY_CAPABILITIES:
+                queryCapabilities(client, inputStream, outputStream);
                 break;
             default:
                 throw new BadImplementation();

@@ -94,4 +94,10 @@ public class SysVSharedMemory {
     public static native ByteBuffer mapSHMSegment(int fd, long size, int offset, boolean readonly);
 
     public static native void unmapSHMSegment(ByteBuffer data, long size);
+
+    public static native int getLastMapErrno();
+
+    public static native long getFdSize(int fd);
+
+    public static native String describeFd(int fd);
 }

@@ -37,7 +37,7 @@ public class DRI3Extension extends Extension {
     public static volatile long pixmapFromBuffersCalls;
     private final Callback<Drawable> onDestroyDrawableListener = (drawable) -> {
         ByteBuffer data = drawable.getData();
-        SysVSharedMemory.unmapSHMSegment(data, data.capacity());
+        if (data != null) SysVSharedMemory.unmapSHMSegment(data, data.capacity());
     };
 
     private static abstract class ClientOpcodes {
@@ -154,14 +154,22 @@ public class DRI3Extension extends Extension {
     private void pixmapFromBuffers(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
         int pixmapId = inputStream.readInt();
         int windowId = inputStream.readInt();
-        inputStream.skip(4);
+        int numBuffers = inputStream.readUnsignedByte();
+        inputStream.skip(3);
         short width = inputStream.readShort();
         short height = inputStream.readShort();
-        int stride = inputStream.readInt();
-        int offset = inputStream.readInt();
-        inputStream.skip(24);
-        byte depth = inputStream.readByte();
-        inputStream.skip(11);
+        int stride0 = inputStream.readInt();
+        int offset0 = inputStream.readInt();
+        int stride1 = inputStream.readInt();
+        int offset1 = inputStream.readInt();
+        int stride2 = inputStream.readInt();
+        int offset2 = inputStream.readInt();
+        int stride3 = inputStream.readInt();
+        int offset3 = inputStream.readInt();
+        int depth = inputStream.readUnsignedByte();
+        int bpp = inputStream.readUnsignedByte();
+        inputStream.skip(2);
+        long modifier = inputStream.readLong();
 
         Window window = xServer.windowManager.getWindow(windowId);
         if (window == null) throw new BadWindow(windowId);
@@ -170,19 +178,75 @@ public class DRI3Extension extends Extension {
         if (pixmap != null) throw new BadIdChoice(pixmapId);
 
         int fd = inputStream.getAncillaryFd();
-        long size = (long)stride * height;
+        long fdSize = SysVSharedMemory.getFdSize(fd);
+        String fdDesc = SysVSharedMemory.describeFd(fd);
+
+        int stride = stride0;
+        int offset = offset0;
+        int w = width & 0xFFFF;
+        int h = height & 0xFFFF;
+        int bytesPerPixel = bpp >= 8 ? Math.max(1, bpp / 8) : 4;
+        boolean derivedStride = false;
+        if (stride <= 0 && w > 0 && h > 0) {
+            int minStride = w * bytesPerPixel;
+            int fallback = minStride;
+            if (fdSize > offset) {
+                long avail = fdSize - offset;
+                long rowBytes = avail / h;
+                if (rowBytes >= minStride && rowBytes <= (long)w * 16L) {
+                    long aligned = rowBytes - (rowBytes % bytesPerPixel);
+                    if (aligned >= minStride) fallback = (int)aligned;
+                }
+            }
+            stride = fallback;
+            derivedStride = true;
+        }
+        long size = (long)stride * h;
+        if (fdSize > offset && size > (fdSize - offset)) {
+            size = fdSize - offset;
+        }
+
         long n = ++pixmapFromBuffersCalls;
-        if (n <= 5) com.winlator.d2.D2Trace.log("dri3: pixmapFromBuffers #" + n + " pix=" + pixmapId + " win=" + windowId
-            + " " + width + "x" + height + " stride=" + stride + " off=" + offset + " depth=" + depth + " fd=" + fd);
-        pixmapFromFd(client, pixmapId, width, height, stride, offset, depth, fd, size);
+        if (n <= 5 || derivedStride) com.winlator.d2.D2Trace.log("dri3: pixmapFromBuffers #" + n
+            + " pix=" + pixmapId + " win=" + windowId
+            + " nbuf=" + numBuffers + " " + w + "x" + h
+            + " depth=" + depth + " bpp=" + bpp + " mod=0x" + Long.toHexString(modifier)
+            + " s0=" + stride0 + " o0=" + offset0
+            + " s1=" + stride1 + " o1=" + offset1
+            + " s2=" + stride2 + " o2=" + offset2
+            + " s3=" + stride3 + " o3=" + offset3
+            + " useStride=" + stride + (derivedStride ? "(derived)" : "")
+            + " useSize=" + size
+            + " fd=" + fd + " fdSize=" + fdSize + " fdDesc=" + fdDesc);
+        pixmapFromFd(client, pixmapId, width, height, stride, offset, (byte)depth, fd, size, fdSize, fdDesc);
     }
 
-    private void pixmapFromFd(XClient client, int pixmapId, short width, short height, int stride, int offset, byte depth, int fd, long size)  throws IOException, XRequestError {
+    private void pixmapFromFd(XClient client, int pixmapId, short width, short height, int stride, int offset, byte depth, int fd, long size) throws IOException, XRequestError {
+        pixmapFromFd(client, pixmapId, width, height, stride, offset, depth, fd, size, -1, "");
+    }
+
+    private void pixmapFromFd(XClient client, int pixmapId, short width, short height, int stride, int offset, byte depth, int fd, long size, long fdSize, String fdDesc) throws IOException, XRequestError {
         try {
+            if (fd < 0 || width <= 0 || height <= 0 || stride <= 0 || size <= 0) {
+                com.winlator.d2.D2Trace.log("dri3: pixmapFromFd invalid args pix=" + pixmapId
+                    + " " + width + "x" + height + " stride=" + stride + " off=" + offset
+                    + " size=" + size + " fd=" + fd + " fdSize=" + fdSize + " fdDesc=" + fdDesc);
+                throw new BadAlloc();
+            }
             ByteBuffer buffer = SysVSharedMemory.mapSHMSegment(fd, size, offset, true);
-            if (buffer == null) throw new BadAlloc();
+            if (buffer == null) {
+                int err = SysVSharedMemory.getLastMapErrno();
+                long actualSize = fdSize >= 0 ? fdSize : SysVSharedMemory.getFdSize(fd);
+                String desc = (fdDesc != null && !fdDesc.isEmpty()) ? fdDesc : SysVSharedMemory.describeFd(fd);
+                com.winlator.d2.D2Trace.log("dri3: mmap FAILED errno=" + err + " pix=" + pixmapId
+                    + " " + width + "x" + height + " stride=" + stride + " off=" + offset
+                    + " size=" + size + " depth=" + depth
+                    + " fd=" + fd + " fdSize=" + actualSize + " fdDesc=" + desc);
+                throw new BadAlloc();
+            }
 
             short totalWidth = (short)(stride / 4);
+            if (totalWidth <= 0) totalWidth = width;
             Drawable drawable = xServer.drawableManager.createDrawable(pixmapId, totalWidth, height, depth);
             drawable.setData(buffer);
             final Texture released = drawable.setTexture(null);
@@ -192,7 +256,7 @@ public class DRI3Extension extends Extension {
             pixmapsCreated++;
         }
         finally {
-            XConnectorEpoll.closeFd(fd);
+            if (fd >= 0) XConnectorEpoll.closeFd(fd);
         }
     }
 

@@ -205,6 +205,7 @@ public class GuestScreen implements XServerHost {
                 if (destroyed) return;
                 logEvent("heartbeat presents=" + com.winlator.xserver.extensions.PresentExtension.presents
                     + " sel=" + com.winlator.xserver.extensions.PresentExtension.selectInputs
+                    + " qcap=" + com.winlator.xserver.extensions.PresentExtension.queryCapabilitiesCalls
                     + " badMatch=" + com.winlator.xserver.extensions.PresentExtension.badMatchCount
                     + " dri3=" + com.winlator.xserver.extensions.DRI3Extension.pixmapsCreated
                     + " dri3Open=" + com.winlator.xserver.extensions.DRI3Extension.openCalls

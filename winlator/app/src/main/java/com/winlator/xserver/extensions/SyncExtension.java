@@ -62,13 +62,15 @@ public class SyncExtension extends Extension {
     }
 
     private void createFence(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
+        int id;
+        boolean initiallyTriggered;
         synchronized (fences) {
             inputStream.skip(4);
-            int id = inputStream.readInt();
+            id = inputStream.readInt();
 
             if (fences.indexOfKey(id) >= 0) throw new BadIdChoice(id);
 
-            boolean initiallyTriggered = inputStream.readByte() == 1;
+            initiallyTriggered = inputStream.readByte() == 1;
             inputStream.skip(3);
 
             fences.put(id, initiallyTriggered);

@@ -422,9 +422,9 @@ public final class ElinRuntime {
         env.put("WINE_X11FORCEGLX", "1");
         env.put("WINE_GST_NO_GL", "1");
         env.put("WINE_NEW_NDIS", "1");
-        env.put("WINEVMEMMAXSIZE", "100");
-        // Force userspace ntsync-android backend (SM6450 Android 14 kernels lack /dev/ntsync).
-        env.put("PROTON_NO_KERNEL_NTSYNC", "1");
+        // Disabled ntsync for A/B stability test (userspace ntsync-android v0.2.0 is experimental
+        // and may deadlock during Unity/DXVK init). Also removed WINEVMEMMAXSIZE=100 (100 MB single-alloc cap).
+        env.put("PROTON_NO_NTSYNC", "1");
 
         // Also tell Proton/Wine which ARM64EC/WoW64 emulator DLLs to load.
         env.put("HODLL", "libarm64ecfex.dll");
@@ -452,10 +452,13 @@ public final class ElinRuntime {
         env.put("ADRENOTOOLS_HOOKS_PATH", root + "/usr/lib");
         env.put("ADRENOTOOLS_DRIVER_NAME", driverName);
         env.put("MESA_VK_WSI_PRESENT_MODE", "mailbox");
-        env.put("TU_DEBUG", "noconform");
+        // Adreno 710/720/722 Turnip (Vauzi) recommends sysmem + WRAPPER_BLIT=1.
+        env.put("TU_DEBUG", "sysmem,noconform");
+        env.put("WRAPPER_BLIT", "1");
 
         // DXVK
-        env.put("DXVK_LOG_LEVEL", "warn");
+        env.put("DXVK_LOG_LEVEL", "info");
+        env.put("DXVK_HUD", "version,fps");
         env.put("DXVK_STATE_CACHE_PATH", "Z:\\home\\xuser\\.cache");
         env.put("DXVK_CONFIG_FILE", "Z:\\home\\xuser\\.config\\dxvk.conf");
         File dxvkLogDir = new File(android.os.Environment.getExternalStoragePublicDirectory(
@@ -466,7 +469,7 @@ public final class ElinRuntime {
         else {
             env.put("DXVK_LOG_PATH", "Z:\\home\\xuser\\.config\\dxvk-logs");
         }
-        env.put("WINEDEBUG", "err+module,err+file,err+seh,err+vulkan,err+winediag");
+        env.put("WINEDEBUG", "err+module,err+file,err+seh,err+vulkan,err+winediag,+process");
         return env;
     }
 
@@ -483,7 +486,7 @@ public final class ElinRuntime {
         File config = new File(root, "home/xuser/.config");
         config.mkdirs();
         new File(root, "home/xuser/.cache").mkdirs();
-        FileUtils.writeString(new File(config, "dxvk.conf"), "d3d11.constantBufferRangeCheck = \"True\"\n");
+        FileUtils.writeString(new File(config, "dxvk.conf"), "d3d11.constantBufferRangeCheck = True\n");
         new File(config, "dxvk-logs").mkdirs();
         if (DriverManager.hasDriver(context) && !DriverManager.isInstalled(context)) DriverManager.install(context);
         refreshDrives(context);

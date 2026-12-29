@@ -86,6 +86,11 @@ public class GuestComponent extends EnvironmentComponent {
                 w.write("[elindroid] ADRENOTOOLS_DRIVER_PATH=" + envVars.get("ADRENOTOOLS_DRIVER_PATH") + "\n");
                 w.write("[elindroid] ADRENOTOOLS_DRIVER_NAME=" + envVars.get("ADRENOTOOLS_DRIVER_NAME") + "\n");
                 w.write("[elindroid] ADRENOTOOLS_HOOKS_PATH=" + envVars.get("ADRENOTOOLS_HOOKS_PATH") + "\n");
+                w.write("[elindroid] PROTON_NO_NTSYNC=" + envVars.get("PROTON_NO_NTSYNC")
+                    + " TU_DEBUG=" + envVars.get("TU_DEBUG")
+                    + " WRAPPER_BLIT=" + envVars.get("WRAPPER_BLIT")
+                    + " DXVK_LOG_LEVEL=" + envVars.get("DXVK_LOG_LEVEL")
+                    + " DXVK_LOG_PATH=" + envVars.get("DXVK_LOG_PATH") + "\n");
             }
             catch (Exception ignored) {}
         }
@@ -117,6 +122,12 @@ public class GuestComponent extends EnvironmentComponent {
                 pid = -1;
                 ended = true;
                 final int finalStatus = status;
+                if (outputFile != null) {
+                    try (FileWriter w = new FileWriter(outputFile, true)) {
+                        w.write("[elindroid] guest exited with status=" + finalStatus + "\n");
+                    }
+                    catch (Exception ignored) {}
+                }
                 handler.post(() -> {
                     if (terminationCallback != null) terminationCallback.call(finalStatus);
                 });

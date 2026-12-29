@@ -30,6 +30,7 @@ import com.winlator.xserver.Window;
 import com.winlator.xserver.XServer;
 
 import java.io.File;
+import java.io.FileWriter;
 
 /**
  * Owns the X server, the view that draws it, the ALSA audio bridge and the guest process.
@@ -43,8 +44,31 @@ public class GuestScreen implements XServerHost {
     private final XServer xServer;
     private final XServerView xServerView;
     private final TextView loadingView;
+    private volatile File logFile;
     private volatile XEnvironment environment;
     private GuestComponent guest;
+
+    private void logEvent(String msg) {
+        File f = logFile;
+        if (f == null) return;
+        try (FileWriter w = new FileWriter(f, true)) {
+            w.write("[elindroid] " + msg + "\n");
+        }
+        catch (Exception ignored) {}
+    }
+
+    private String describeWindow(Window window) {
+        Window parent = window.getParent();
+        return "id=" + window.id
+            + " class=\"" + window.getClassName() + "\""
+            + " name=\"" + window.getName() + "\""
+            + " size=" + window.getWidth() + "x" + window.getHeight()
+            + " parent=" + (parent == null ? "null" : parent.id)
+            + " renderable=" + window.isRenderable()
+            + " viewable=" + window.attributes.isViewable()
+            + " desktop=" + window.isDesktopWindow()
+            + " enabled=" + window.attributes.isEnabled();
+    }
 
     public GuestScreen(Activity activity, FrameLayout root) {
         this.activity = activity;
@@ -59,14 +83,22 @@ public class GuestScreen implements XServerHost {
 
             @Override
             public void onMapWindow(Window window) {
-                if (firstWindow && window.isRenderable() && !window.getClassName().isEmpty()) {
+                logEvent("onMapWindow " + describeWindow(window));
+                if (firstWindow && window.isRenderable() && !window.getClassName().isEmpty() && !window.isDesktopWindow()) {
                     firstWindow = false;
+                    logEvent("hiding loadingView on window id=" + window.id + " class=\"" + window.getClassName() + "\"");
                     activity.runOnUiThread(() -> loadingView.setVisibility(View.GONE));
                 }
                 if (window.attributes.isViewable() && window.isDesktopWindow()) {
+                    logEvent("hiding desktop window id=" + window.id);
                     window.attributes.setViewable(false);
                     if (window.attributes.isEnabled()) window.disableAllDescendants();
                 }
+            }
+
+            @Override
+            public void onUnmapWindow(Window window) {
+                logEvent("onUnmapWindow " + describeWindow(window));
             }
         });
         // XServerView creates its own GLRenderer bound to this XServer.
@@ -79,6 +111,7 @@ public class GuestScreen implements XServerHost {
         loadingView.setTextColor(0xFFFFFFFF);
         loadingView.setTextSize(18);
         loadingView.setGravity(Gravity.CENTER);
+        loadingView.setBackgroundColor(0xFF000000);
         root.addView(loadingView, new FrameLayout.LayoutParams(-1, -1));
     }
 
@@ -100,6 +133,7 @@ public class GuestScreen implements XServerHost {
         synchronized (this) {
             if (destroyed) return;
         }
+        this.logFile = outputFile;
         File rootDir = ElinRuntime.rootDir(activity);
         String rootPath = rootDir.getPath();
         XEnvironment newEnv = new XEnvironment(activity, RootFS.find(activity));

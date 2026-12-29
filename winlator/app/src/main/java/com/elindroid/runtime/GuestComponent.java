@@ -79,18 +79,20 @@ public class GuestComponent extends EnvironmentComponent {
             argv.set(0, rootDir.getPath() + "/opt/wine/bin/" + argv.get(0));
         }
         if (outputFile != null) {
+            String ts = new java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.ROOT).format(new java.util.Date());
             try (FileWriter w = new FileWriter(outputFile, true)) {
-                w.write("[elindroid] start " + new java.util.Date() + "\n");
-                w.write("[elindroid] argv: " + argv + "\n");
-                w.write("[elindroid] VK_ICD_FILENAMES=" + envVars.get("VK_ICD_FILENAMES") + "\n");
-                w.write("[elindroid] ADRENOTOOLS_DRIVER_PATH=" + envVars.get("ADRENOTOOLS_DRIVER_PATH") + "\n");
-                w.write("[elindroid] ADRENOTOOLS_DRIVER_NAME=" + envVars.get("ADRENOTOOLS_DRIVER_NAME") + "\n");
-                w.write("[elindroid] ADRENOTOOLS_HOOKS_PATH=" + envVars.get("ADRENOTOOLS_HOOKS_PATH") + "\n");
-                w.write("[elindroid] PROTON_NO_NTSYNC=" + envVars.get("PROTON_NO_NTSYNC")
+                w.write("[elindroid " + ts + "] start " + new java.util.Date() + "\n");
+                w.write("[elindroid " + ts + "] argv: " + argv + "\n");
+                w.write("[elindroid " + ts + "] VK_ICD_FILENAMES=" + envVars.get("VK_ICD_FILENAMES") + "\n");
+                w.write("[elindroid " + ts + "] ADRENOTOOLS_DRIVER_PATH=" + envVars.get("ADRENOTOOLS_DRIVER_PATH") + "\n");
+                w.write("[elindroid " + ts + "] ADRENOTOOLS_DRIVER_NAME=" + envVars.get("ADRENOTOOLS_DRIVER_NAME") + "\n");
+                w.write("[elindroid " + ts + "] ADRENOTOOLS_HOOKS_PATH=" + envVars.get("ADRENOTOOLS_HOOKS_PATH") + "\n");
+                w.write("[elindroid " + ts + "] PROTON_NO_NTSYNC=" + envVars.get("PROTON_NO_NTSYNC")
                     + " TU_DEBUG=" + envVars.get("TU_DEBUG")
                     + " WRAPPER_BLIT=" + envVars.get("WRAPPER_BLIT")
                     + " DXVK_LOG_LEVEL=" + envVars.get("DXVK_LOG_LEVEL")
-                    + " DXVK_LOG_PATH=" + envVars.get("DXVK_LOG_PATH") + "\n");
+                    + " DXVK_LOG_PATH=" + envVars.get("DXVK_LOG_PATH")
+                    + " WINEDEBUG=" + envVars.get("WINEDEBUG") + "\n");
             }
             catch (Exception ignored) {}
         }
@@ -123,8 +125,9 @@ public class GuestComponent extends EnvironmentComponent {
                 ended = true;
                 final int finalStatus = status;
                 if (outputFile != null) {
+                    String ts = new java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.ROOT).format(new java.util.Date());
                     try (FileWriter w = new FileWriter(outputFile, true)) {
-                        w.write("[elindroid] guest exited with status=" + finalStatus + "\n");
+                        w.write("[elindroid " + ts + "] guest exited with status=" + finalStatus + "\n");
                     }
                     catch (Exception ignored) {}
                 }
@@ -135,11 +138,12 @@ public class GuestComponent extends EnvironmentComponent {
         }
         catch (Exception e) {
             if (outputFile != null) {
-                try (FileWriter w = new FileWriter(outputFile, true)) {
-                    w.write("[elindroid] failed to start: " + e + "\n");
-                }
-                catch (Exception ignored) {}
+            String ts = new java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.ROOT).format(new java.util.Date());
+            try (FileWriter w = new FileWriter(outputFile, true)) {
+                w.write("[elindroid " + ts + "] failed to start: " + e + "\n");
             }
+            catch (Exception ignored) {}
+        }
             pid = -1;
             ended = true;
             handler.post(() -> {

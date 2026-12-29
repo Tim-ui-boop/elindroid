@@ -86,7 +86,16 @@ public class GameActivity extends AppCompatActivity {
         EnvVars env = ElinRuntime.guestEnv(this);
         // Pass argv directly (avoid StringUtils.escapeDOSPath + splitCommand merging "E:\\" and "Elin.exe").
         String dosDir = "E:\\";
-        String[] command = ElinRuntime.guestCommand(screen.getXServer().screenInfo.toString(), dosDir, "E:\\Elin.exe", "-screen-fullscreen", "0");
+        com.winlator.xserver.ScreenInfo si = screen.getXServer().screenInfo;
+        String[] command = ElinRuntime.guestCommand(
+            si.toString(),
+            dosDir,
+            "E:\\Elin.exe",
+            "-screen-fullscreen", "1",
+            "-popupwindow",
+            "-screen-width", String.valueOf(si.width),
+            "-screen-height", String.valueOf(si.height)
+        );
         File log = ElinRuntime.logFile(this, "elin.log");
         File game = ElinRuntime.gameDir(this);
         File eDrive = new File(ElinRuntime.prefixDir(this), "dosdevices/e:");

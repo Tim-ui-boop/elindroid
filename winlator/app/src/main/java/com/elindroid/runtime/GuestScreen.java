@@ -31,6 +31,12 @@ import com.winlator.xserver.XServer;
 
 import java.io.File;
 import java.io.FileWriter;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Owns the X server, the view that draws it, the ALSA audio bridge and the guest process.
@@ -47,14 +53,34 @@ public class GuestScreen implements XServerHost {
     private volatile File logFile;
     private volatile XEnvironment environment;
     private GuestComponent guest;
+    private long startTimeMs;
+    private ScheduledExecutorService heartbeat;
+    private final SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT);
 
-    private void logEvent(String msg) {
+    private synchronized void logEvent(String msg) {
         File f = logFile;
         if (f == null) return;
+        String now = timeFmt.format(new Date());
+        long elapsed = startTimeMs > 0 ? (System.currentTimeMillis() - startTimeMs) : 0;
+        String elapsedStr = String.format(Locale.ROOT, "+%.1fs", elapsed / 1000.0);
         try (FileWriter w = new FileWriter(f, true)) {
-            w.write("[elindroid] " + msg + "\n");
+            w.write("[elindroid " + now + " " + elapsedStr + "] " + msg + "\n");
         }
         catch (Exception ignored) {}
+    }
+
+    private void dumpTraceSummary() {
+        String snap = com.winlator.d2.D2Trace.snapshot();
+        if (snap == null || snap.isEmpty()) return;
+        String[] lines = snap.split("\n");
+        int dumped = 0;
+        for (int i = Math.max(0, lines.length - 12); i < lines.length; i++) {
+            if (!lines[i].isEmpty()) {
+                logEvent("trace: " + lines[i]);
+                dumped++;
+            }
+        }
+        if (dumped == 0) logEvent("trace: (empty)");
     }
 
     private String describeWindow(Window window) {
@@ -103,6 +129,8 @@ public class GuestScreen implements XServerHost {
         });
         // XServerView creates its own GLRenderer bound to this XServer.
         xServerView = new XServerView(activity, xServer);
+        // Scale any smaller borderless window up to fill the virtual screen cleanly.
+        xServerView.getRenderer().setForceWindowsFullscreen(true);
         xServer.setRenderer(xServerView.getRenderer());
         root.addView(xServerView, new FrameLayout.LayoutParams(-1, -1));
 
@@ -134,6 +162,8 @@ public class GuestScreen implements XServerHost {
             if (destroyed) return;
         }
         this.logFile = outputFile;
+        this.startTimeMs = System.currentTimeMillis();
+        logEvent("screenInfo=" + xServer.screenInfo.toString() + " forceWindowsFullscreen=true");
         File rootDir = ElinRuntime.rootDir(activity);
         String rootPath = rootDir.getPath();
         XEnvironment newEnv = new XEnvironment(activity, RootFS.find(activity));
@@ -147,6 +177,16 @@ public class GuestScreen implements XServerHost {
             environment = newEnv;
             newEnv.startEnvironmentComponents();
             winHandler.start();
+            heartbeat = Executors.newSingleThreadScheduledExecutor();
+            heartbeat.scheduleAtFixedRate(() -> {
+                if (destroyed) return;
+                logEvent("heartbeat presents=" + com.winlator.xserver.extensions.PresentExtension.presents
+                    + " glFrames=" + com.winlator.renderer.GLRenderer.framesDrawn
+                    + " glCtx=" + com.winlator.renderer.GLRenderer.contextGeneration
+                    + " glContent=" + com.winlator.d2.D2FrameCounts.glContent.get()
+                    + " lastSize=" + com.winlator.xserver.extensions.PresentExtension.lastPresentWidth
+                    + "x" + com.winlator.xserver.extensions.PresentExtension.lastPresentHeight);
+            }, 5, 5, TimeUnit.SECONDS);
         }
     }
 
@@ -170,11 +210,16 @@ public class GuestScreen implements XServerHost {
 
     public void destroy() {
         XEnvironment env;
+        ScheduledExecutorService hb;
         synchronized (this) {
             destroyed = true;
             env = environment;
             environment = null;
+            hb = heartbeat;
+            heartbeat = null;
         }
+        if (hb != null) hb.shutdownNow();
+        dumpTraceSummary();
         winHandler.stop();
         if (env != null) env.stopEnvironmentComponents();
     }

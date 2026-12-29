@@ -358,9 +358,18 @@ public final class ElinRuntime {
     public static String screenSize(android.app.Activity activity) {
         android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
         activity.getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
-        int width = Math.max(metrics.widthPixels, metrics.heightPixels);
-        int height = Math.min(metrics.widthPixels, metrics.heightPixels);
-        return width + "x" + height;
+        int nativeW = Math.max(metrics.widthPixels, metrics.heightPixels);
+        int nativeH = Math.min(metrics.widthPixels, metrics.heightPixels);
+        // Cap height at 720p while keeping the phone's exact aspect ratio (e.g. 2408x1080 -> 1608x720)
+        // for much faster startup, smaller swapchain copies, and higher FPS on Adreno 710.
+        if (nativeH > 720) {
+            int h = 720;
+            int w = Math.round(nativeW * (720f / nativeH));
+            w = (w + 4) & ~7;
+            if (w < 1280) w = 1280;
+            return w + "x" + h;
+        }
+        return nativeW + "x" + nativeH;
     }
 
     public static String[] guestCommand(String screenSize, String dosDir, String program, String... args) {
@@ -458,7 +467,8 @@ public final class ElinRuntime {
 
         // DXVK
         env.put("DXVK_LOG_LEVEL", "info");
-        env.put("DXVK_HUD", "version,fps");
+        // Leave DXVK_HUD unset: Turnip A710/A8xx notes warn HUD overlays can cause black artifacts.
+        // Frame counts are logged by GuestScreen's heartbeat instead.
         env.put("DXVK_STATE_CACHE_PATH", "Z:\\home\\xuser\\.cache");
         env.put("DXVK_CONFIG_FILE", "Z:\\home\\xuser\\.config\\dxvk.conf");
         File dxvkLogDir = new File(android.os.Environment.getExternalStoragePublicDirectory(
@@ -469,7 +479,8 @@ public final class ElinRuntime {
         else {
             env.put("DXVK_LOG_PATH", "Z:\\home\\xuser\\.config\\dxvk-logs");
         }
-        env.put("WINEDEBUG", "err+module,err+file,err+seh,err+vulkan,err+winediag,+process");
+        // Dropped +process (spammed 1,100+ trace lines to external storage in build #14 and slowed loading).
+        env.put("WINEDEBUG", "err+module,err+file,err+seh,err+vulkan,err+winediag");
         return env;
     }
 
@@ -486,7 +497,11 @@ public final class ElinRuntime {
         File config = new File(root, "home/xuser/.config");
         config.mkdirs();
         new File(root, "home/xuser/.cache").mkdirs();
-        FileUtils.writeString(new File(config, "dxvk.conf"), "d3d11.constantBufferRangeCheck = True\n");
+        // Tune DXVK for 8-core Snapdragon 6 Gen 1 (4x A78 + 4x A55) and avoid GPL linking stalls on Turnip A710/wrapper.
+        String dxvkConf = "d3d11.constantBufferRangeCheck = True\n"
+            + "dxvk.numCompilerThreads = 4\n"
+            + "dxvk.enableGraphicsPipelineLibrary = False\n";
+        FileUtils.writeString(new File(config, "dxvk.conf"), dxvkConf);
         new File(config, "dxvk-logs").mkdirs();
         if (DriverManager.hasDriver(context) && !DriverManager.isInstalled(context)) DriverManager.install(context);
         refreshDrives(context);

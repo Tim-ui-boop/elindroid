@@ -43,6 +43,35 @@ public class ALSAClient {
     private boolean deviceNoted;
     private long deviceTriedAt = Long.MIN_VALUE / 2;
 
+    // Session-wide diagnostics read by GuestScreen's heartbeat.
+    public static volatile int writeErrors;
+    public static volatile int lastWriteError;
+    public static volatile int maxAbsSample;
+    public static volatile int lastChunkPeak;
+    public static volatile int lastPlayState;
+    public static volatile int lastUnderrunCount;
+    public static volatile long lastWriteMs;
+    public static volatile int stopCalls;
+    public static volatile int pauseCalls;
+    public static volatile int drainCalls;
+    public static volatile int releaseCalls;
+    private static volatile int loggedWriteErrors;
+
+    public static void resetStats() {
+        writeErrors = 0;
+        lastWriteError = 0;
+        maxAbsSample = 0;
+        lastChunkPeak = 0;
+        lastPlayState = 0;
+        lastUnderrunCount = 0;
+        lastWriteMs = 0;
+        stopCalls = 0;
+        pauseCalls = 0;
+        drainCalls = 0;
+        releaseCalls = 0;
+        loggedWriteErrors = 0;
+    }
+
     public static class Options {
         public short latencyMillis = 16;
         public byte performanceMode = AudioTrack.PERFORMANCE_MODE_LOW_LATENCY;
@@ -80,6 +109,16 @@ public class ALSAClient {
         }
 
         if (audioTrack != null) {
+            releaseCalls++;
+            int ps = -1, ur = -1;
+            try {
+                ps = audioTrack.getPlayState();
+                ur = audioTrack.getUnderrunCount();
+            }
+            catch (Exception ignored) {}
+            long lastW = lastWriteMs;
+            String age = lastW > 0 ? ((System.currentTimeMillis() - lastW) + "ms") : "never";
+            com.winlator.d2.D2Trace.log("audio: release (#" + releaseCalls + ") ps=" + ps + " ur=" + ur + " lastW=" + age);
             audioTrack.pause();
             audioTrack.flush();
             audioTrack.release();
@@ -128,6 +167,7 @@ public class ALSAClient {
         int state = audioTrack.getState();
         com.winlator.d2.D2Trace.log("audio: prepare ch=" + channels + " fmt=" + dataType + " rate=" + sampleRate
             + " buf=" + bufferSize + " bytes=" + getBufferSizeInBytes()
+            + " perf=" + options.performanceMode + " lat=" + options.latencyMillis
             + " state=" + state + " cap=" + audioTrack.getBufferCapacityInFrames());
         com.winlator.d2.D2Telemetry.audioTrack(state == AudioTrack.STATE_INITIALIZED);
         if (state != AudioTrack.STATE_INITIALIZED) {
@@ -177,6 +217,7 @@ public class ALSAClient {
         float volume = muteTrack.prepared(options.volume);
         if (volume != 1.0f) audioTrack.setVolume(volume);
         if (play) audioTrack.play();
+        lastPlayState = audioTrack.getPlayState();
     }
 
 
@@ -224,21 +265,33 @@ public class ALSAClient {
     public void start() {
         if (audioTrack != null && audioTrack.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
             audioTrack.play();
+            lastPlayState = audioTrack.getPlayState();
+            com.winlator.d2.D2Trace.log("audio: start ps=" + lastPlayState);
         }
     }
 
     public void stop() {
+        stopCalls++;
+        if (stopCalls <= 10) com.winlator.d2.D2Trace.log("audio: stop (#" + stopCalls + ")");
         if (audioTrack != null) {
             audioTrack.stop();
             audioTrack.flush();
+            lastPlayState = audioTrack.getPlayState();
         }
     }
 
     public void pause() {
-        if (audioTrack != null) audioTrack.pause();
+        pauseCalls++;
+        if (pauseCalls <= 10) com.winlator.d2.D2Trace.log("audio: pause (#" + pauseCalls + ")");
+        if (audioTrack != null) {
+            audioTrack.pause();
+            lastPlayState = audioTrack.getPlayState();
+        }
     }
 
     public void drain() {
+        drainCalls++;
+        if (drainCalls <= 10) com.winlator.d2.D2Trace.log("audio: drain (#" + drainCalls + ")");
         if (audioTrack != null) audioTrack.flush();
     }
 
@@ -252,6 +305,11 @@ public class ALSAClient {
 
         if (audioTrack != null) {
             data.position(0);
+            if (data.remaining() == 0) return;
+
+            int peak = measurePeak(data);
+            lastChunkPeak = peak;
+            if (peak > maxAbsSample) maxAbsSample = peak;
 
             float volume = muteTrack.beforeWrite(options.volume);
             if (volume >= 0f) audioTrack.setVolume(volume);
@@ -261,18 +319,35 @@ public class ALSAClient {
 
             int error = writeAll(data);
             if (error < 0) {
-
-
+                writeErrors++;
+                lastWriteError = error;
+                if (loggedWriteErrors < 10) {
+                    loggedWriteErrors++;
+                    int ps = -1;
+                    try { ps = audioTrack.getPlayState(); } catch (Exception ignored) {}
+                    com.winlator.d2.D2Trace.log("audio: write error " + error + " rem=" + data.remaining()
+                        + " ps=" + ps + " (#" + writeErrors + ")");
+                }
                 if (trackCheck.writeFailed(error, data.remaining(), SystemClock.uptimeMillis())
                         && remakeTrack("write error " + error)) {
                     int again = writeAll(data);
-                    if (again < 0) trackCheck.writeFailed(again, data.remaining(), SystemClock.uptimeMillis());
+                    if (again < 0) {
+                        writeErrors++;
+                        lastWriteError = again;
+                        trackCheck.writeFailed(again, data.remaining(), SystemClock.uptimeMillis());
+                    }
                 }
             }
             else if (!deviceNoted) noteDevice();
 
-
-
+            lastWriteMs = System.currentTimeMillis();
+            if (audioTrack != null) {
+                try {
+                    lastPlayState = audioTrack.getPlayState();
+                    lastUnderrunCount = audioTrack.getUnderrunCount();
+                }
+                catch (Exception ignored) {}
+            }
 
             position += data.limit();
             if (frameBytes > 0) ALSAMute.written(data.limit() / frameBytes, sampleRate);
@@ -280,16 +355,55 @@ public class ALSAClient {
         }
     }
 
+    private int measurePeak(ByteBuffer data) {
+        int lim = data.limit();
+        int peak = 0;
+        if (dataType == DataType.S16LE || dataType == DataType.S16BE) {
+            for (int i = 0; i + 1 < lim; i += 2) {
+                int s = data.getShort(i);
+                int a = s < 0 ? -s : s;
+                if (a > peak) peak = a;
+            }
+        }
+        else if (dataType == DataType.FLOATLE || dataType == DataType.FLOATBE) {
+            for (int i = 0; i + 3 < lim; i += 4) {
+                float f = Math.abs(data.getFloat(i));
+                if (!Float.isNaN(f)) {
+                    int a = (int)Math.min(32767f, f * 32767f);
+                    if (a > peak) peak = a;
+                }
+            }
+        }
+        else if (dataType == DataType.U8) {
+            for (int i = 0; i < lim; i++) {
+                int a = Math.abs((data.get(i) & 0xFF) - 128) * 256;
+                if (a > peak) peak = a;
+            }
+        }
+        return peak;
+    }
 
     private int writeAll(ByteBuffer data) {
         int bytesWritten;
+        int zeroWrites = 0;
+        if (data.remaining() == 0) return 0;
         do {
             try {
                 bytesWritten = audioTrack.write(data, data.remaining(), AudioTrack.WRITE_BLOCKING);
                 if (bytesWritten < 0) return bytesWritten;
+                if (bytesWritten == 0) {
+                    if (++zeroWrites >= 2) return AudioTrack.ERROR_INVALID_OPERATION;
+                }
+                else {
+                    zeroWrites = 0;
+                }
                 increaseBufferSizeIfUnderrunOccurs();
             }
             catch (Exception e) {
+                if (loggedWriteErrors < 10) {
+                    loggedWriteErrors++;
+                    com.winlator.d2.D2Trace.log("audio: write exception " + e);
+                }
                 return AudioTrack.ERROR;
             }
         }
@@ -361,7 +475,7 @@ public class ALSAClient {
         int underrunCount = audioTrack.getUnderrunCount();
         if (underrunCount > previousUnderrunCount && bufferSize < bufferCapacity) {
             previousUnderrunCount = (short)underrunCount;
-            bufferSize += framesPerBuffer;
+            bufferSize = Math.min(bufferCapacity, bufferSize + framesPerBuffer);
             audioTrack.setBufferSizeInFrames(bufferSize);
         }
     }

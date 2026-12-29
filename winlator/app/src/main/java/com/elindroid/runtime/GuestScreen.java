@@ -188,6 +188,7 @@ public class GuestScreen implements XServerHost {
         com.winlator.alsaserver.ALSAClientConnectionHandler.connectionCount = 0;
         com.winlator.alsaserver.ALSARequestHandler.prepareCalls = 0;
         com.winlator.alsaserver.ALSARequestHandler.writeCalls = 0;
+        com.winlator.alsaserver.ALSAClient.resetStats();
         logEvent("screenInfo=" + xServer.screenInfo.toString() + " forceWindowsFullscreen=true");
         File rootDir = ElinRuntime.rootDir(activity);
         String rootPath = rootDir.getPath();
@@ -195,7 +196,10 @@ public class GuestScreen implements XServerHost {
         newEnv.addComponent(new SysVSharedMemoryComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.SYSVSHM_SERVER_PATH)));
         newEnv.addComponent(new XServerComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.XSERVER_PATH)));
         newEnv.addComponent(new NetworkInfoUpdateComponent());
-        newEnv.addComponent(new ALSAServerComponent(UnixSocketConfig.create(rootPath, UnixSocketConfig.ALSA_SERVER_PATH), new ALSAClient.Options()));
+        ALSAClient.Options audioOptions = new ALSAClient.Options();
+        audioOptions.latencyMillis = 40;
+        audioOptions.performanceMode = android.media.AudioTrack.PERFORMANCE_MODE_NONE;
+        newEnv.addComponent(new ALSAServerComponent(UnixSocketConfig.create(rootPath, UnixSocketConfig.ALSA_SERVER_PATH), audioOptions));
         newEnv.addComponent(guest = new GuestComponent(rootDir, workDir, command, env, onEnded, outputFile));
         // Note: GuestScreen.destroy() stops `guest` explicitly before env.stopEnvironmentComponents().
         synchronized (this) {
@@ -227,6 +231,16 @@ public class GuestScreen implements XServerHost {
                     + " audioC=" + com.winlator.alsaserver.ALSAClientConnectionHandler.connectionCount
                     + " audioP=" + com.winlator.alsaserver.ALSARequestHandler.prepareCalls
                     + " audioW=" + com.winlator.alsaserver.ALSARequestHandler.writeCalls
+                    + " audioErr=" + com.winlator.alsaserver.ALSAClient.writeErrors
+                    + (com.winlator.alsaserver.ALSAClient.writeErrors > 0 ? "(" + com.winlator.alsaserver.ALSAClient.lastWriteError + ")" : "")
+                    + " audioPeak=" + com.winlator.alsaserver.ALSAClient.maxAbsSample + "/" + com.winlator.alsaserver.ALSAClient.lastChunkPeak
+                    + " audioPS=" + com.winlator.alsaserver.ALSAClient.lastPlayState
+                    + " audioUR=" + com.winlator.alsaserver.ALSAClient.lastUnderrunCount
+                    + " audioLastW=" + (com.winlator.alsaserver.ALSAClient.lastWriteMs > 0
+                        ? String.format(Locale.ROOT, "%.1fs", (System.currentTimeMillis() - com.winlator.alsaserver.ALSAClient.lastWriteMs) / 1000.0)
+                        : "never")
+                    + " audioCtl=" + com.winlator.alsaserver.ALSAClient.stopCalls + "/" + com.winlator.alsaserver.ALSAClient.pauseCalls
+                    + "/" + com.winlator.alsaserver.ALSAClient.drainCalls + "/" + com.winlator.alsaserver.ALSAClient.releaseCalls
                     + " lastSize=" + com.winlator.xserver.extensions.PresentExtension.lastPresentWidth
                     + "x" + com.winlator.xserver.extensions.PresentExtension.lastPresentHeight);
             }, 5, 5, TimeUnit.SECONDS);

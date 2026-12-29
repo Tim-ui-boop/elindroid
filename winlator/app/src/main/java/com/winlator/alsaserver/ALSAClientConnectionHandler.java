@@ -20,6 +20,7 @@ public class ALSAClientConnectionHandler implements ConnectionHandler {
 
     @Override
     public void handleConnectionShutdown(ConnectedClient client) {
+        com.winlator.d2.D2Trace.log("audio: client disconnected (hasTag=" + (client.getTag() != null) + ")");
         if (client.getTag() != null) ((ALSAClient)client.getTag()).release();
     }
 }

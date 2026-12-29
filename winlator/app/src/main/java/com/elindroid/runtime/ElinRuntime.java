@@ -492,14 +492,9 @@ public final class ElinRuntime {
             android.os.Environment.DIRECTORY_DOWNLOADS), "ElinDroid/logs");
         if (dxvkLogDir.isDirectory() || dxvkLogDir.mkdirs()) {
             env.put("DXVK_LOG_PATH", "D:\\ElinDroid\\logs");
-            File shaderDumpDir = new File(dxvkLogDir, "dxvk-shaders");
-            if (shaderDumpDir.isDirectory() || shaderDumpDir.mkdirs()) {
-                env.put("DXVK_SHADER_DUMP_PATH", "D:\\ElinDroid\\logs\\dxvk-shaders");
-            }
         }
         else {
             env.put("DXVK_LOG_PATH", "Z:\\home\\xuser\\.config\\dxvk-logs");
-            env.put("DXVK_SHADER_DUMP_PATH", "Z:\\home\\xuser\\.config\\dxvk-shaders");
         }
         // Keep diagnostics focused on Vulkan/X11/errors without flooding external storage.
         env.put("WINEDEBUG", "err+module,err+file,err+seh,err+vulkan,err+winediag,warn+vulkan");
@@ -519,7 +514,6 @@ public final class ElinRuntime {
         File config = new File(root, "home/xuser/.config");
         config.mkdirs();
         new File(root, "home/xuser/.cache").mkdirs();
-        new File(config, "dxvk-shaders").mkdirs();
         // Tune DXVK for 8-core Snapdragon 6 Gen 1 (4x A78 + 4x A55) and avoid GPL linking stalls on Turnip A710/wrapper.
         String dxvkConf = "d3d11.constantBufferRangeCheck = True\n"
             + "dxvk.numCompilerThreads = 4\n"

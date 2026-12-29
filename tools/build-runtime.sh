@@ -6,7 +6,7 @@ set -euo pipefail
 RUNTIME_VERSION=5
 PROTON_TAG=proton-11.0-3-20261226
 FEX_VERSION=2612
-DXVK_VERSION=2.6.2-1
+DXVK_VERSION=2.7.1-1
 WRAPPER_VERSION=20261227.1
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,7 +23,7 @@ SOURCES="
 imagefs_bionic.txz 368db62bfc58b72c97e5169bda9aa64d4246f07964c447e27c79a065e7e9c48b https://downloads.gamenative.app/imagefs_bionic.txz
 proton-wine-11.0-3-arm64ec.wcp.xz 02ddcd6a9690918b92c95a0c8d7688272bd50707253de74049fce6979810b96f https://github.com/GameNative/proton-wine/releases/download/$PROTON_TAG/proton-wine-11.0-3-arm64ec.wcp.xz
 FEXCore-$FEX_VERSION.wcp d1c309e46a9181f1e71bd9545de7ac40b084423663d6f88686427cbb7813fd99 https://github.com/Arihany/WinlatorWCPHub/releases/download/FEXCore/FEXCore-$FEX_VERSION.wcp
-dxvk-gplasync-arm64ec-$DXVK_VERSION.wcp ae3e4addfa949a54cecc4a07f1cf556222a76e14e94f9a68c08753de6f0894df https://github.com/Arihany/WinlatorWCPHub/releases/download/DXVK-GPLASYNC-ARM64EC/dxvk-gplasync-arm64ec-$DXVK_VERSION.wcp
+dxvk-gplasync-arm64ec-$DXVK_VERSION.wcp 227aa11dd7eddf94137b6eeea2808dc1ff3f60bd7d58c9dd78586ea1be976646 https://github.com/Arihany/WinlatorWCPHub/releases/download/DXVK-GPLASYNC-ARM64EC/dxvk-gplasync-arm64ec-$DXVK_VERSION.wcp
 wrapper-gamenative-$WRAPPER_VERSION.tzst f82662af69ac3faeb4e4ae54738d475459a46a34eeb2f777eb8f3ce508199579 https://downloads.gamenative.app/graphics_driver/wrapper-gamenative-$WRAPPER_VERSION.tzst
 "
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build the ElinDroid bionic Proton runtime: trimmed bionic imagefs + Proton 11.0-3 arm64ec
-+ FEXCore 2612 + DXVK arm64ec 2.6.2-1 (gplasync) + wrapper-gamenative (AdrenoTools).
++ FEXCore 2612 + DXVK arm64ec 2.7.1-1 (gplasync) + wrapper-gamenative (AdrenoTools).
 
 No proprietary game files or Vulkan drivers are bundled by default. Every input is verified
 against its pinned SHA-256 by tools/build-runtime.sh.

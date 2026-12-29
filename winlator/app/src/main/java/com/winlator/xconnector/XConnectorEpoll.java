@@ -80,16 +80,21 @@ public class XConnectorEpoll {
 
         try {
             if (inputStream != null) {
-                if (inputStream.readMoreData(canReceiveAncillaryMessages) > 0) {
+                int read = inputStream.readMoreData(canReceiveAncillaryMessages);
+                if (read > 0) {
                     int activePosition = 0;
                     while (requestHandler.handleRequest(client)) activePosition = inputStream.getActivePosition();
                     inputStream.setActivePosition(activePosition);
                 }
-                else killConnection(client);
+                else {
+                    if (name.contains("alsa")) D2Trace.log("x connector " + name + ": killConnection (read=" + read + ")");
+                    killConnection(client);
+                }
             }
             else requestHandler.handleRequest(client);
         }
         catch (IOException e) {
+            if (name.contains("alsa")) D2Trace.log("x connector " + name + ": killConnection (IOException " + e.getMessage() + ")");
             killConnection(client);
         }
     }

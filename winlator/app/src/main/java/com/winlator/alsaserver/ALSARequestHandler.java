@@ -17,6 +17,7 @@ public class ALSARequestHandler implements RequestHandler {
 
     private static final int PREPARE_LENGTH = 10;
     private static final int MIN_BUFFER_SIZE_LENGTH = 6;
+    private static volatile int closeLogs;
     private int maxSHMemoryId = 0;
 
     @Override
@@ -31,6 +32,10 @@ public class ALSARequestHandler implements RequestHandler {
 
         switch (requestCode) {
             case RequestCodes.CLOSE:
+                if (closeLogs < 10) {
+                    closeLogs++;
+                    com.winlator.d2.D2Trace.log("audio: req CLOSE (#" + closeLogs + ")");
+                }
                 alsaClient.release();
                 break;
             case RequestCodes.START:
@@ -54,8 +59,7 @@ public class ALSARequestHandler implements RequestHandler {
                 if (requestLength > PREPARE_LENGTH) inputStream.skip(requestLength - PREPARE_LENGTH);
 
                 if (dataType == null) {
-
-
+                    com.winlator.d2.D2Trace.log("audio: req PREPARE null dataType -> release");
                     alsaClient.release();
                     if (ALSAClient.USE_SHARED_MEMORY) {
                         try (XStreamLock lock = outputStream.lock()) {

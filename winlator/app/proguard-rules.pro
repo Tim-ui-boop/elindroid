@@ -9,3 +9,8 @@
 # Unity's player classes (unity-classes.jar) are looked up by libunity through JNI.
 -keep class com.unity3d.player.** { *; }
 -keep class com.elindroid.nativeunity.** { *; }
+
+# Unity's player references Play Asset Delivery classes it only uses when a game ships Android asset
+# packs; Elin does not, so they are absent at runtime.
+-dontwarn com.google.android.gms.**
+-dontwarn com.google.android.play.core.**

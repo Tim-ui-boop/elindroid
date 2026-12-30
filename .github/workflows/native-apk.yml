@@ -1,0 +1,133 @@
+name: Native APK (Unity player)
+
+# Stage 2 of the native Unity route (see native-port.md): builds the ElinDroid APK that carries the
+# GPL-3.0 unity-native module (Unity 2021.3.45f2 Android player + il2mono + vkshim) and the native
+# launch button. Runs the Stage 1 prepare inside the same job, so no artifact juggling is needed.
+#
+# Only on the native-unity branch: pushing to main triggers the Wine APK build.
+
+on:
+  push:
+    branches: [native-unity]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platforms;android-35 build-tools;34.0.0 ndk;24.0.8215888 cmake;3.22.1
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libarchive-tools xz-utils curl
+          python3 --version
+          bsdtar --version
+
+      - name: Download Unity 2021.3.45f2 Android Support package (586 MB)
+        run: |
+          mkdir -p "$RUNNER_TEMP/unity"
+          curl -L --retry 5 --retry-delay 5 --fail -o "$RUNNER_TEMP/unity/UnitySetup-Android-Support-for-Editor-2021.3.45f2.pkg" \
+            "https://download.unity3d.com/download_unity/88f88f591b2e/MacEditorTargetInstaller/UnitySetup-Android-Support-for-Editor-2021.3.45f2.pkg"
+          ls -lh "$RUNNER_TEMP/unity/"
+
+      - name: Extract unityjit-linux BCL from the Unity 2021.3.45f2 Linux editor (streamed)
+        run: |
+          mkdir -p "$RUNNER_TEMP/unity"
+          curl -L --retry 5 --retry-delay 5 --fail \
+            "https://download.unity3d.com/download_unity/88f88f591b2e/LinuxEditorInstaller/Unity-2021.3.45f2.tar.xz" \
+            | tar -xJ -C "$RUNNER_TEMP/unity" --wildcards \
+                "Editor/Data/MonoBleedingEdge/lib/mono/unityjit-linux/*"
+          ls "$RUNNER_TEMP/unity/Editor/Data/MonoBleedingEdge/lib/mono/unityjit-linux" | wc -l
+
+      - name: Prepare the Unity player set
+        env:
+          UNIX_BCL: ${{ runner.temp }}/unity/Editor/Data/MonoBleedingEdge/lib/mono/unityjit-linux
+          PYTHON: python3
+        run: |
+          chmod +x tools/unity/prepare_unity.sh
+          sh tools/unity/prepare_unity.sh "$RUNNER_TEMP/unity/UnitySetup-Android-Support-for-Editor-2021.3.45f2.pkg" "$RUNNER_TEMP/unity/prepared"
+          echo "--- sizes ---"
+          du -sh "$RUNNER_TEMP/unity/prepared"/*
+          echo "--- libunity SHA-256 (patched) ---"
+          sha256sum "$RUNNER_TEMP/unity/prepared/jniLibs/arm64-v8a/libunity.so"
+
+      - name: Static checks (no SDK needed)
+        run: |
+          python3 tools/check-braces.py
+          python3 tools/check-api.py
+          python3 tools/check-repo.py
+
+      - name: Set up signing keystore (persistent secret, ephemeral fallback)
+        working-directory: winlator
+        env:
+          ELIN_KEYSTORE_B64: ${{ secrets.ELIN_KEYSTORE_B64 }}
+        run: |
+          mkdir -p signing
+          if [ -n "$ELIN_KEYSTORE_B64" ]; then
+            printf '%s' "$ELIN_KEYSTORE_B64" | base64 -d > signing/release.jks
+            echo "USING_PERSISTENT_KEY=true" >> "$GITHUB_ENV"
+            echo "Using persistent release signing key."
+          else
+            keytool -genkeypair -v -keystore signing/debug.keystore -storetype PKCS12 \
+              -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "USING_PERSISTENT_KEY=false" >> "$GITHUB_ENV"
+            echo "No signing secret present; using ephemeral debug key."
+          fi
+
+      - name: Build native release APK
+        working-directory: winlator
+        env:
+          ELIN_KEYSTORE_PASSWORD: ${{ secrets.ELIN_KEYSTORE_PASSWORD }}
+          ELIN_KEY_ALIAS: ${{ secrets.ELIN_KEY_ALIAS }}
+          ELIN_KEY_PASSWORD: ${{ secrets.ELIN_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ARGS=(
+            "-PelinVersionCode=${{ github.run_number }}"
+            "-PelinVersionName=0.2.${{ github.run_number }}-native"
+            "-PunityPrepared=${{ runner.temp }}/unity/prepared"
+          )
+          if [ "$USING_PERSISTENT_KEY" = "true" ]; then
+            ARGS+=(
+              "-PelinKeystore=signing/release.jks"
+              "-PelinStorePassword=$ELIN_KEYSTORE_PASSWORD"
+              "-PelinKeyAlias=$ELIN_KEY_ALIAS"
+              "-PelinKeyPassword=$ELIN_KEY_PASSWORD"
+            )
+          fi
+          ./gradlew --no-daemon assembleRelease "${ARGS[@]}"
+
+      - name: Report APK size
+        run: |
+          ls -l winlator/app/build/outputs/apk/release/
+          du -h winlator/app/build/outputs/apk/release/*.apk
+
+      - name: Upload native APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ElinDroid-native-apk
+          path: winlator/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30

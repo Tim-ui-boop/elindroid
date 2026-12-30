@@ -1,1 +1,5 @@
 include ':app'
+// Unity's Android player (Unity 2021.3.45f2) with il2mono and vkshim (GPL-3.0, ported from StormDroid).
+// Unity's binaries come from tools/unity/prepare_unity.sh into unity-native/prepared (git-ignored).
+include ':unity-native'
+project(':unity-native').projectDir = file('../unity-native')

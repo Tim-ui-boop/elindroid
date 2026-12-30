@@ -23,6 +23,7 @@ import androidx.core.content.ContextCompat;
 
 import com.elindroid.runtime.DriverManager;
 import com.elindroid.runtime.ElinRuntime;
+import com.elindroid.runtime.NativeLaunch;
 import com.winlator.core.AppUtils;
 import com.winlator.core.FileUtils;
 import java.io.File;
@@ -37,7 +38,7 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout layout;
     private TextView status;
     private ProgressBar progress;
-    private Button playButton, folderButton, driverButton;
+    private Button playButton, folderButton, driverButton, nativeButton;
     private boolean busy;
 
     @Override
@@ -126,6 +127,14 @@ public class MainActivity extends AppCompatActivity {
         playButton.setEnabled(false);
         playButton.setOnClickListener(v -> launch());
         layout.addView(playButton);
+
+        // Native Unity route (experimental): Unity's own Android player runs Elin's C# on ARM64 Mono.
+        // Needs only the game folder (no Wine runtime, no driver import).
+        nativeButton = new Button(this);
+        nativeButton.setText("Play — Native engine (experimental)");
+        nativeButton.setEnabled(false);
+        nativeButton.setOnClickListener(v -> launchNative());
+        layout.addView(nativeButton);
 
         android.widget.CheckBox gfxDirectToggle = new android.widget.CheckBox(this);
         gfxDirectToggle.setText("Single-thread rendering (-force-gfx-direct)");
@@ -219,6 +228,7 @@ public class MainActivity extends AppCompatActivity {
         boolean ready = game != null && DriverManager.hasDriver(this)
             && ElinRuntime.isInstalled(this) && ElinRuntime.isPrefixReady(this);
         playButton.setEnabled(ready && !busy);
+        nativeButton.setEnabled(game != null && !busy && NativeLaunch.isSupported(this));
         folderButton.setEnabled(!busy);
         driverButton.setEnabled(!busy);
         String msg = "";
@@ -355,6 +365,37 @@ public class MainActivity extends AppCompatActivity {
     private void launch() {
         if (busy || !ElinRuntime.isInstalled(this) || !ElinRuntime.isPrefixReady(this)) return;
         startActivity(new Intent(this, GameActivity.class));
+    }
+
+    /** Native Unity route: prepares the player's data archive (once) and starts the ":unity" player. */
+    private void launchNative() {
+        if (busy) return;
+        final File game = ElinRuntime.gameDir(this);
+        if (game == null || !NativeLaunch.isSupported(this)) return;
+        busy = true;
+        refresh();
+        progress.setVisibility(View.VISIBLE);
+        status.setText("Preparing native engine…");
+        new Thread(() -> {
+            try {
+                Intent intent = NativeLaunch.prepare(this, game, text -> runOnUiThread(() -> status.setText(text)));
+                runOnUiThread(() -> {
+                    busy = false;
+                    progress.setVisibility(View.GONE);
+                    refresh();
+                    startActivity(intent);
+                });
+            }
+            catch (Exception e) {
+                final String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+                runOnUiThread(() -> {
+                    busy = false;
+                    progress.setVisibility(View.GONE);
+                    status.setText("Native engine: " + msg);
+                    refresh();
+                });
+            }
+        }, "NativePrepare").start();
     }
 
     @Override

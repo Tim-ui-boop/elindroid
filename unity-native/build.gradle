@@ -1,0 +1,67 @@
+// ElinDroid Native: Unity's own ARM64 Android player (2021.3.45f2, the version Elin was built with)
+// running Elin's C# on ARM64 Mono through il2mono (our libil2cpp.so replacement), with vkshim between
+// the player and Vulkan. Ported from StormDroid (https://github.com/udarmolota/StormDroid, GPL-3.0,
+// Copyright (c) 2026 udarmolota); ElinDroid's native module is GPL-3.0 (LICENSE-native, THIRD-PARTY-NOTICES.md).
+//
+// Unity's binaries are not committed: tools/unity/prepare_unity.sh extracts them from Unity's Android
+// Support package into unity-native/prepared (git-ignored). The unityPrepared Gradle property or
+// local.properties entry selects another prepared folder (relative to winlator/ or absolute).
+plugins {
+    id 'com.android.library'
+}
+
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.isFile()) localPropsFile.withInputStream { localProps.load(it) }
+def preparedProp = project.findProperty('unityPrepared') ?: localProps.getProperty('unityPrepared')
+def preparedDir = preparedProp ? rootProject.file(preparedProp) : file("$projectDir/prepared")
+if (!preparedDir.isDirectory())
+    throw new GradleException("Unity player files missing: run tools/unity/prepare_unity.sh (expected " + preparedDir + ")")
+
+android {
+    // Unity's classes look up their resources (R.id.unitySurfaceView, styles) in this namespace.
+    namespace 'com.unity3d.player'
+    compileSdk 35
+    ndkVersion "24.0.8215888"
+
+    defaultConfig {
+        minSdk 26
+        ndk {
+            abiFilters "arm64-v8a"
+        }
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_shared",
+                        "-DUNITY_PREPARED=" + preparedDir.absolutePath.replace('\\', '/')
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+            version "3.22.1"
+        }
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs += [new File(preparedDir, 'jniLibs')]
+            assets.srcDirs += [new File(preparedDir, 'assets')]
+        }
+    }
+
+    androidResources {
+        // The player reads its data straight from the archive; keep the serialized files uncompressed.
+        noCompress += ['.unity3d', '.ress', '.resource', '.obb', '.bundle', '.unityexp', '.assets', '.resS', '.json']
+    }
+}
+
+dependencies {
+    implementation files(new File(preparedDir, 'libs/unity-classes.jar'))
+}

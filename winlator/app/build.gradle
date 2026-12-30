@@ -79,6 +79,9 @@ android {
 }
 
 dependencies {
+    // Native Unity route: Unity's Android player with il2mono and vkshim (:"unity" process, GPL-3.0).
+    implementation project(':unity-native')
+
     implementation 'androidx.appcompat:appcompat:1.4.0'
     implementation 'androidx.preference:preference:1.2.1'
     implementation 'com.google.android.material:material:1.4.0'

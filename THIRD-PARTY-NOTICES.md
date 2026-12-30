@@ -33,6 +33,16 @@ source code of the parts of this Program that are combined with it. Unity's bina
 committed: `tools/unity/prepare_unity.sh` extracts them from Unity's own 2021.3.45f2 Android
 Support package and Linux editor.
 
+Bundled inside `unity-native/` (committed):
+
+| Component | Licence | Notes |
+|---|---|---|
+| `unity-native/src/main/jniLibs/arm64-v8a/libmonobdwgc-2.0.so`, `libmono-native.so` | MIT (Mono, Unity fork) | Unity's ARM64 Mono runtime + native helper, taken from StormDroid's jniLibs (Mono commit `c11bc9adba`, built for Android ARM64) |
+| `unity-native/src/main/cpp/liblinkernsbypass/` | BSD-2-Clause, Copyright (c) 2021 Billy Laws | linker-namespace helper for running a custom Vulkan driver |
+| `unity-native/src/main/cpp/vkshim/bc/etcpak/` | BSD-3-Clause, Copyright (c) 2013-2022 Bartosz Taudul | ETC2/EAC block encoder (BC texture conversion) |
+| `unity-native/src/main/cpp/vkshim/bc/etcpak/bcdec.h` | MIT or the Unlicense, Copyright (c) 2022 Sergii Kudlai | BC block decoder (BC texture conversion) |
+| `libsteam_api64.so` (built from `steam_stub/steam_api64_stub.c`) | GPL-3.0 (StormDroid original work) | ARM64 stub answering "Steam is not running" for the game's Steamworks.NET |
+
 ## Components downloaded at build time (not committed)
 
 Each is fetched from its original upstream location and verified by SHA-256.

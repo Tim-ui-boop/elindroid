@@ -10,9 +10,9 @@ udarmolota), tools/unity/patch_libunity.py. ElinDroid's native module is GPL-3.0
   * the one dlopen("libvulkan.so") name -> "libvkshim.so" (same length; the Vulkan shim in
     unity/src/main/cpp/vkshim loads the system libvulkan.so itself).
   * early-boot diagnostics: DebugStringToFile calls inside UnityInitApplication (0x60cab8..0x60df84)
-    are redirected to a tiny logcat adapter in verified alignment padding. Release Unity otherwise
-    discards those messages, including its IL2CPP resource-extraction failures. Only this startup
-    function is changed, so this does not create per-frame log spam.
+    and the failure log inside CreateDirectory (0x4f8354) are redirected to a tiny logcat adapter in
+    verified alignment padding. Release Unity otherwise discards those messages, including its IL2CPP
+    resource-extraction and directory-creation failures. This does not create per-frame log spam.
 
 The original bytes and the file's SHA-256 are verified first, so the script refuses any other libunity build.
 usage: patch_libunity.py IN OUT
@@ -35,6 +35,9 @@ UNITY_TAG = 0x141785E
 ANDROID_LOG_PRINT_PLT = 0x14B9E0
 DEBUG_STRING_TO_FILE = 0xD17B84
 UNITY_INIT_START, UNITY_INIT_END = 0x60CAB8, 0x60DF84
+# CreateDirectory(core::basic_string_ref<char>) failure log:
+#   "CreateDirectory '%s' failed: %s (current dir: %s)"
+CREATE_DIR_LOG_ADDR = 0x4F8354
 
 
 def branch(opcode: int, source: int, target: int) -> int:
@@ -114,11 +117,16 @@ def main():
             call_count += 1
     if call_count != 12:
         raise SystemExit(f"unexpected UnityInitApplication layout: expected 12 debug calls, got {call_count}")
+    cd_off = file_offset(d, CREATE_DIR_LOG_ADDR)
+    if struct.unpack_from("<I", d, cd_off)[0] != branch(0x94000000, CREATE_DIR_LOG_ADDR, DEBUG_STRING_TO_FILE):
+        raise SystemExit("unexpected CreateDirectory log call instruction in the analysed libunity")
+    struct.pack_into("<I", d, cd_off, branch(0x94000000, CREATE_DIR_LOG_ADDR, BOOT_LOG_STUB))
+    call_count += 1
     for i, insn in enumerate(stub):
         struct.pack_into("<I", d, stub_off + i * 4, insn)
 
     open(dst, "wb").write(d)
-    print(f"patched {dst} ({call_count} early-boot log calls)")
+    print(f"patched {dst} ({call_count} boot/dir log calls)")
 
 
 if __name__ == "__main__":

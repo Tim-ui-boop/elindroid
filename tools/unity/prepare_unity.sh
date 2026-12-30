@@ -12,7 +12,7 @@
 # usage: prepare_unity.sh <android-support.pkg> [<out-dir>]   (out-dir default: unity-native/prepared)
 #
 # Result:
-#   jniLibs/arm64-v8a/libunity.so   build-target check patched + libvkshim.so + 12 early-boot logcat
+#   jniLibs/arm64-v8a/libunity.so   build-target check patched + libvkshim.so + 13 boot/dir logcat
 #                                   diagnostics (patch_libunity.py)
 #   jniLibs/arm64-v8a/libmain.so
 #   libs/unity-classes.jar

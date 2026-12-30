@@ -67,6 +67,7 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
         getIntent().putExtra("unity", getIntent().getStringExtra("unity"));
         Log.i(TAG, "starting Unity; arguments=" + getIntent().getStringExtra("unity")
                 + " filesDir=" + getFilesDir());
+        logStoragePaths();
         logDataArchive();
         logBootState("before UnityPlayer");
 
@@ -108,6 +109,48 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
         long[] delays = { 0, 2000, 5000, 10000, 20000 };
         for (long delay : delays)
             bootDiagnostics.postDelayed(() -> logBootState("+" + delay + "ms"), delay);
+    }
+
+    /** Logs Android storage dirs and parent accessibility to diagnose Unity's FilesDir() lookup. */
+    private void logStoragePaths() {
+        String extState = "unknown";
+        try {
+            extState = android.os.Environment.getExternalStorageState();
+        } catch (Exception e) {
+            extState = "error: " + e;
+        }
+        String extManager = "n/a";
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            try {
+                extManager = String.valueOf(android.os.Environment.isExternalStorageManager());
+            } catch (Exception e) {
+                extManager = "error: " + e;
+            }
+        }
+        Log.i(TAG, "storage state=" + extState
+                + " allFilesAccess=" + extManager
+                + " dataDir=" + getApplicationInfo().dataDir);
+        logDirChain("filesDir", getFilesDir());
+        logDirChain("externalFilesDir", getExternalFilesDir(null));
+        logDirChain("cacheDir", getCacheDir());
+        logDirChain("externalCacheDir", getExternalCacheDir());
+    }
+
+    private void logDirChain(String label, java.io.File dir) {
+        if (dir == null) {
+            Log.w(TAG, "dir " + label + "=null");
+            return;
+        }
+        java.io.File cur = dir;
+        for (int depth = 0; depth < 3 && cur != null; depth++) {
+            String tag = depth == 0 ? label : label + ".parent" + depth;
+            Log.i(TAG, "dir " + tag + "=" + cur.getAbsolutePath()
+                    + " exists=" + cur.exists()
+                    + " isDir=" + cur.isDirectory()
+                    + " r=" + cur.canRead()
+                    + " w=" + cur.canWrite());
+            cur = cur.getParentFile();
+        }
     }
 
     /** Verifies the archive Unity will mount through getPackageCodePath(), without reading game data. */

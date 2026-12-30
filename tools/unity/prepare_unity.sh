@@ -12,7 +12,8 @@
 # usage: prepare_unity.sh <android-support.pkg> [<out-dir>]   (out-dir default: unity-native/prepared)
 #
 # Result:
-#   jniLibs/arm64-v8a/libunity.so   build-target check patched + libvkshim.so (patch_libunity.py)
+#   jniLibs/arm64-v8a/libunity.so   build-target check patched + libvkshim.so + early-boot logcat
+#                                   diagnostics (patch_libunity.py)
 #   jniLibs/arm64-v8a/libmain.so
 #   libs/unity-classes.jar
 #   symbols/arm64-v8a/libunity.sym.so   Unity's symbol file (debugging only, not for the APK)

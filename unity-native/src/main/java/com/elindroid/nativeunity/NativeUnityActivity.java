@@ -7,6 +7,9 @@ import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.view.InputEvent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -24,6 +27,8 @@ import com.unity3d.player.UnityPlayer;
  * input callback, as Unity's own UnityPlayerActivity forwards them.
  */
 public class NativeUnityActivity extends Activity implements IUnityPlayerLifecycleEvents {
+
+    private static final String TAG = "NativeUnity";
 
     // Read by Unity's native code under this exact name.
     protected UnityPlayer mUnityPlayer;
@@ -49,6 +54,8 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
     private View overlay;
 
     private static NativeUnityActivity current;
+    private final Handler bootDiagnostics = new Handler(Looper.getMainLooper());
+    private boolean loggedCodePath;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         current = this;
@@ -58,8 +65,13 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
         applyEnvironment(getIntent().getStringArrayExtra(EXTRA_ENV));
         // The player reads its command line from the "unity" extra.
         getIntent().putExtra("unity", getIntent().getStringExtra("unity"));
+        Log.i(TAG, "starting Unity; arguments=" + getIntent().getStringExtra("unity")
+                + " filesDir=" + getFilesDir());
+        logDataArchive();
+        logBootState("before UnityPlayer");
 
         mUnityPlayer = new UnityPlayer(this, this);
+        Log.i(TAG, "UnityPlayer constructed");
         // The player in a box (or the whole screen), the overlay over everything: its buttons can
         // sit on the margins, and its touches never reach the player.
         final float boxAspect = getIntent().getFloatExtra(EXTRA_BOX_ASPECT, 0f);
@@ -91,6 +103,57 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
         }
         keepScreenOn();
         hideSystemBars();   // after setContentView: the decor view / insets controller now exist
+        // Unity extracts its IL2CPP resources before il2cpp_init. il2mono does not use their
+        // contents, but a failed extraction can stop the player before its first managed call.
+        long[] delays = { 0, 2000, 5000, 10000, 20000 };
+        for (long delay : delays)
+            bootDiagnostics.postDelayed(() -> logBootState("+" + delay + "ms"), delay);
+    }
+
+    /** Verifies the archive Unity will mount through getPackageCodePath(), without reading game data. */
+    private void logDataArchive() {
+        String path = getIntent().getStringExtra(EXTRA_DATA_ARCHIVE);
+        if (path == null) {
+            Log.w(TAG, "no data archive extra");
+            return;
+        }
+        java.io.File archive = new java.io.File(path);
+        Log.i(TAG, "data archive=" + path + " bytes=" + archive.length()
+                + " readable=" + archive.canRead());
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(archive)) {
+            String[] entries = {
+                    "assets/bin/Data/unity_app_guid",
+                    "assets/bin/Data/boot.config",
+                    "assets/bin/Data/Managed/Resources/mscorlib.dll-resources.dat",
+                    "assets/bin/Data/globalgamemanagers",
+                    "assets/bin/Data/ScriptingAssemblies.json"
+            };
+            for (String name : entries) {
+                java.util.zip.ZipEntry entry = zip.getEntry(name);
+                Log.i(TAG, "archive entry " + name + "="
+                        + (entry == null ? "MISSING" : entry.getSize() + " bytes"));
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "cannot inspect data archive", e);
+        }
+    }
+
+    private void logBootState(String stage) {
+        java.io.File dir = new java.io.File(getFilesDir(), "il2cpp");
+        java.io.File version = new java.io.File(dir, "unity.ver");
+        String versionText = "(missing)";
+        if (version.isFile()) {
+            try {
+                versionText = new String(java.nio.file.Files.readAllBytes(version.toPath()),
+                        java.nio.charset.StandardCharsets.UTF_8).trim();
+            } catch (Exception e) {
+                versionText = "(unreadable: " + e + ")";
+            }
+        }
+        String[] children = dir.list();
+        Log.i(TAG, "boot " + stage + ": il2cppDir=" + dir.isDirectory()
+                + " children=" + (children == null ? 0 : children.length)
+                + " unity.ver=" + versionText);
     }
 
     /**
@@ -188,8 +251,13 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
     @Override public String getPackageCodePath() {
         Intent intent = getIntent();
         String archive = intent != null ? intent.getStringExtra(EXTRA_DATA_ARCHIVE) : null;
-        if (archive != null && new java.io.File(archive).isFile()) return archive;
-        return super.getPackageCodePath();
+        String path = archive != null && new java.io.File(archive).isFile()
+                ? archive : super.getPackageCodePath();
+        if (!loggedCodePath) {
+            loggedCodePath = true;
+            Log.i(TAG, "getPackageCodePath -> " + path);
+        }
+        return path;
     }
 
     // The game is landscape only. The player applies the orientation from the game's player settings
@@ -216,6 +284,7 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
     }
 
     @Override protected void onDestroy() {
+        bootDiagnostics.removeCallbacksAndMessages(null);
         mUnityPlayer.destroy();
         super.onDestroy();
     }

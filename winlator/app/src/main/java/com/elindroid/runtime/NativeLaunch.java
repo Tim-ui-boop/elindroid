@@ -107,6 +107,19 @@ public final class NativeLaunch {
         intent.setClassName(context.getPackageName(), ACTIVITY);
         intent.putExtra(EXTRA_DATA_ARCHIVE, archive.getAbsolutePath());
         intent.putExtra(EXTRA_ENV, env.toArray(new String[0]));
+        // Unity reads its command line from the "unity" extra. Elin's PC data contains no GLES
+        // shaders, so the Android player must use Vulkan instead of its default graphics API.
+        // Optional test arguments use commas for spaces, e.g.
+        // ELINDROID_UNITY_ARGS=-force-gfx-direct,-vulkan-disable-secondary-commandbuffers
+        StringBuilder unityArgs = new StringBuilder("-force-vulkan");
+        for (String e : env) {
+            if (e.startsWith("ELINDROID_UNITY_ARGS=")) {
+                String args = e.substring("ELINDROID_UNITY_ARGS=".length()).replace(',', ' ').trim();
+                if (!args.isEmpty()) unityArgs.append(' ').append(args);
+            }
+        }
+        intent.putExtra("unity", unityArgs.toString());
+        Log.i(TAG, "Unity arguments: " + unityArgs);
         return intent;
     }
 

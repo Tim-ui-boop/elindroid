@@ -1,0 +1,25 @@
+﻿2026-12-30T11:20:33.7667524Z ##[group]Run mkdir -p "$RUNNER_TEMP/unity"
+2026-12-30T11:20:33.7667929Z [36;1mmkdir -p "$RUNNER_TEMP/unity"[0m
+2026-12-30T11:20:33.7668405Z [36;1mcurl -L --retry 5 --retry-delay 5 --fail -o "$RUNNER_TEMP/unity/UnitySetup-Android-Support-for-Editor-2021.3.45f2.pkg" \[0m
+2026-12-30T11:20:33.7669212Z [36;1m  "https://download.unity3d.com/download_unity/88f88f591b2e/MacEditorTargetInstaller/UnitySetup-Android-Support-for-Editor-2021.3.45f2.pkg"[0m
+2026-12-30T11:20:33.7669725Z [36;1mls -lh "$RUNNER_TEMP/unity/"[0m
+2026-12-30T11:20:33.7694205Z shell: /usr/bin/bash -e {0}
+2026-12-30T11:20:33.7694634Z env:
+2026-12-30T11:20:33.7694944Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-30T11:20:33.7695389Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-30T11:20:33.7695768Z   ANDROID_HOME: /usr/local/lib/android/sdk
+2026-12-30T11:20:33.7696068Z   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+2026-12-30T11:20:33.7696383Z ##[endgroup]
+2026-12-30T11:20:33.7785038Z   % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
+2026-12-30T11:20:33.7785637Z                                  Dload  Upload   Total   Spent    Left  Speed
+2026-12-30T11:20:33.7785899Z 
+2026-12-30T11:20:34.2912754Z   0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0
+2026-12-30T11:20:35.2917120Z   2  559M    2 12.8M    0     0  25.1M      0  0:00:22 --:--:--  0:00:22 25.0M
+2026-12-30T11:20:36.2987948Z  18  559M   18  106M    0     0  70.0M      0  0:00:07  0:00:01  0:00:06 70.0M
+2026-12-30T11:20:37.2935388Z  36  559M   36  204M    0     0  80.9M      0  0:00:06  0:00:02  0:00:04 80.9M
+2026-12-30T11:20:38.2927732Z  53  559M   53  300M    0     0  85.3M      0  0:00:06  0:00:03  0:00:03 85.3M
+2026-12-30T11:20:39.2916057Z  71  559M   71  398M    0     0  88.1M      0  0:00:06  0:00:04  0:00:02 88.1M
+2026-12-30T11:20:39.9610565Z  88  559M   88  494M    0     0  89.6M      0  0:00:06  0:00:05  0:00:01 96.2M
+2026-12-30T11:20:39.9611063Z 100  559M  100  559M    0     0  90.4M      0  0:00:06  0:00:06 --:--:-- 97.1M
+2026-12-30T11:20:39.9637223Z total 560M
+2026-12-30T11:20:39.9637896Z -rw-r--r-- 1 runner runner 560M Dec 30 11:20 UnitySetup-Android-Support-for-Editor-2021.3.45f2.pkg

@@ -1,0 +1,28 @@
+﻿2026-12-30T11:22:44.8443513Z ##[group]Run chmod +x tools/unity/prepare_unity.sh
+2026-12-30T11:22:44.8443869Z [36;1mchmod +x tools/unity/prepare_unity.sh[0m
+2026-12-30T11:22:44.8444435Z [36;1msh tools/unity/prepare_unity.sh "$RUNNER_TEMP/unity/UnitySetup-Android-Support-for-Editor-2021.3.45f2.pkg" "$RUNNER_TEMP/unity/prepared"[0m
+2026-12-30T11:22:44.8445209Z [36;1mecho "--- sizes ---"[0m
+2026-12-30T11:22:44.8445509Z [36;1mdu -sh "$RUNNER_TEMP/unity/prepared"/*[0m
+2026-12-30T11:22:44.8445841Z [36;1mecho "--- libunity SHA-256 (patched) ---"[0m
+2026-12-30T11:22:44.8446217Z [36;1msha256sum "$RUNNER_TEMP/unity/prepared/jniLibs/arm64-v8a/libunity.so"[0m
+2026-12-30T11:22:44.8469155Z shell: /usr/bin/bash -e {0}
+2026-12-30T11:22:44.8469421Z env:
+2026-12-30T11:22:44.8469732Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-30T11:22:44.8470204Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-30T11:22:44.8470549Z   ANDROID_HOME: /usr/local/lib/android/sdk
+2026-12-30T11:22:44.8470940Z   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+2026-12-30T11:22:44.8471345Z   UNIX_BCL: /home/runner/work/_temp/unity/Editor/Data/MonoBleedingEdge/lib/mono/unityjit-linux
+2026-12-30T11:22:44.8471751Z   PYTHON: python3
+2026-12-30T11:22:44.8471971Z ##[endgroup]
+2026-12-30T11:22:44.8542680Z extracting the Android player from /home/runner/work/_temp/unity/UnitySetup-Android-Support-for-Editor-2021.3.45f2.pkg
+2026-12-30T11:22:45.0908544Z wrote /home/runner/work/_temp/unity/prepared.work/Payload encoding application/octet-stream
+2026-12-30T11:22:49.4226016Z patched /home/runner/work/_temp/unity/prepared/jniLibs/arm64-v8a/libunity.so
+2026-12-30T11:22:53.7003060Z prepared /home/runner/work/_temp/unity/prepared (92 managed overrides)
+2026-12-30T11:22:53.7250231Z --- sizes ---
+2026-12-30T11:22:53.7420021Z 29M	/home/runner/work/_temp/unity/prepared/assets
+2026-12-30T11:22:53.7420585Z 25M	/home/runner/work/_temp/unity/prepared/jniLibs
+2026-12-30T11:22:53.7421010Z 140K	/home/runner/work/_temp/unity/prepared/libs
+2026-12-30T11:22:53.7421532Z 40K	/home/runner/work/_temp/unity/prepared/payload-files.txt
+2026-12-30T11:22:53.7421907Z 35M	/home/runner/work/_temp/unity/prepared/symbols
+2026-12-30T11:22:53.7422264Z --- libunity SHA-256 (patched) ---
+2026-12-30T11:22:53.7586472Z d19b942e4f6bcb943f1dfdf835e278559b02a73d30bc72a9e9c8dc64d93a6403  /home/runner/work/_temp/unity/prepared/jniLibs/arm64-v8a/libunity.so

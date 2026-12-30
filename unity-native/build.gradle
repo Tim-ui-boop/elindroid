@@ -22,7 +22,9 @@ android {
     // Unity's classes look up their resources (R.id.unitySurfaceView, styles) in this namespace.
     namespace 'com.unity3d.player'
     compileSdk 35
-    ndkVersion "24.0.8215888"
+    // NDK r27: its Vulkan headers are 1.3 (vkshim uses VkSubmitInfo2 / VkCopyBufferToImageInfo2);
+    // the Wine app module stays on NDK 24. Same NDK StormDroid builds this module with.
+    ndkVersion "27.0.12077973"
 
     defaultConfig {
         minSdk 26

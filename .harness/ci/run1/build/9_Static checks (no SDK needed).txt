@@ -1,0 +1,15 @@
+﻿2026-12-30T11:22:53.7625144Z ##[group]Run python3 tools/check-braces.py
+2026-12-30T11:22:53.7625507Z [36;1mpython3 tools/check-braces.py[0m
+2026-12-30T11:22:53.7625833Z [36;1mpython3 tools/check-api.py[0m
+2026-12-30T11:22:53.7626092Z [36;1mpython3 tools/check-repo.py[0m
+2026-12-30T11:22:53.7649287Z shell: /usr/bin/bash -e {0}
+2026-12-30T11:22:53.7649782Z env:
+2026-12-30T11:22:53.7650113Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-30T11:22:53.7650520Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-30T11:22:53.7650872Z   ANDROID_HOME: /usr/local/lib/android/sdk
+2026-12-30T11:22:53.7651223Z   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+2026-12-30T11:22:53.7651527Z ##[endgroup]
+2026-12-30T11:22:53.8175622Z java files with brace problems: 0
+2026-12-30T11:22:53.8855367Z winlator member references checked: 196
+2026-12-30T11:22:53.8855852Z errors: 0
+2026-12-30T11:22:54.0261108Z hygiene errors: 0

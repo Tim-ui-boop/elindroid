@@ -7,8 +7,10 @@
 -keepclassmembers class * { native <methods>; }
 
 # Unity's player classes (unity-classes.jar) and Android Game SDK helpers are looked up by libunity
-# through JNI during JNI_OnLoad.
+# through JNI during JNI_OnLoad and runtime (e.g. bitter.jnibridge.JNIBridge, org.fmod.FMODAudioDevice).
 -keep class com.unity3d.player.** { *; }
+-keep class bitter.jnibridge.** { *; }
+-keep class org.fmod.** { *; }
 -keep class com.google.androidgamesdk.** { *; }
 -keep class com.elindroid.nativeunity.** { *; }
 

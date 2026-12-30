@@ -29,3 +29,8 @@ UnityPlayer.dll
 __pycache__/
 *.pyc
 .DS_Store
+
+# Native Unity route: Unity's binaries are extracted by tools/unity/prepare_unity.sh, never committed.
+unity-native/prepared*/
+unity-native/.work/
+*.pkg

@@ -10,10 +10,28 @@ you need your own copy of the game. Elin is a trademark of its respective owner.
 | `winlator/app/src/main/java/com/winlator/{alsaserver,core,inputcontrols,math,renderer,sysvshm,widget,winhandler,xconnector,xenvironment,xserver}/`, `winlator/app/src/main/cpp/`, `winlator/gradle*`, `winlator/LICENSE` | Winlator 11.2 (https://github.com/brunodev85/winlator-app, commit `3981d86e`) as modified by D2Android 1.6.2 (https://github.com/N1v0k/D2Android-Releases) | GNU LGPL 2.1 (`winlator/LICENSE`) |
 | `winlator/app/src/main/java/com/winlator/d2/` (small helper shims kept so the LGPL core compiles unchanged), `tools/blocks.sh`, `tools/binpatch.py`, `tools/patches/` | D2Android 1.6.2 (`source/tools`, `source/LICENSE`), modified | MIT (`LICENSE`), Copyright (c) 2026 The D2Android authors |
 | `winlator/app/src/main/java/com/elindroid/`, `winlator/app/build.gradle`, manifest, resources, `tools/build-runtime.{sh,py}` | ElinDroid | MIT (`LICENSE`) |
+| `tools/unity/prepare_unity.sh`, `tools/unity/patch_libunity.py`, `tools/unity/xar_extract.py`, and (from Stage 2 on) the native Unity module `unity-native/` | Ported from StormDroid (https://github.com/udarmolota/StormDroid), Copyright (c) 2026 udarmolota, modified for ElinDroid | GNU GPL-3.0 (`LICENSE-native`) |
 
 Files taken from Winlator carry the marker "Modified by D2Android" on their first line; their
-licence remains LGPL 2.1. The MIT licence covers D2Android's and ElinDroid's own code only.
-No GPLv3 application source code is copied into this repository.
+licence remains LGPL 2.1. The MIT licence covers D2Android's and ElinDroid's own Wine-route code only.
+The native Unity route (`tools/unity/`, `unity-native/`) is GPL-3.0 and carries the same GPL-3.0
+section 7 additional permission StormDroid uses for linking the Unity runtime (see `LICENSE-native`
+and the notice below); it is not merged into the MIT launcher code.
+
+## Native Unity route (GPL-3.0)
+
+`tools/unity/` and the `unity-native/` module come from StormDroid
+(https://github.com/udarmolota/StormDroid), Copyright (c) 2026 udarmolota, licensed GNU GPL-3.0.
+
+Additional permission under GNU GPL version 3 section 7: if you modify this Program, or any covered
+work, by linking or combining it with the Unity runtime (the Unity Android player libraries such as
+libunity.so and libmain.so, and the UnityEngine managed modules, published by Unity Technologies),
+containing parts covered by the terms of the Unity license, the licensor of this Program grants you
+additional permission to convey the resulting work. Corresponding Source for a non-source form of
+such a combination does not include the source code for the Unity runtime used, but includes the
+source code of the parts of this Program that are combined with it. Unity's binaries are never
+committed: `tools/unity/prepare_unity.sh` extracts them from Unity's own 2021.3.45f2 Android
+Support package and Linux editor.
 
 ## Components downloaded at build time (not committed)
 

@@ -72,12 +72,15 @@ falls back), `elin.log` (runtime launch + Wine/FEX/Vulkan errors), and DXVK logs
 elindroid/
   winlator/            Android project (Gradle). app/src/main/java/com/winlator = Winlator core
                        (LGPL 2.1), com/elindroid = the launcher (MIT).
-  tools/               bionic Proton runtime builder and static checks.
+  unity-native/        native Unity route: the Unity 2021.3.45f2 player files (not committed;
+                       made by tools/unity/prepare_unity.sh) and the GPL-3.0 native module.
+  tools/               bionic Proton runtime builder, static checks and tools/unity scripts.
   driver/              info on the user-supplied Turnip package (not committed).
-  .github/workflows/   build-apk.yml
+  .github/workflows/   build-apk.yml (Wine APK), native-prepare.yml (Stage 1 Unity prepare)
 ```
 
 ## Licence
 
-ElinDroid's own code: MIT (`LICENSE`). Winlator core: LGPL 2.1 (`winlator/LICENSE`).
-Proton-Wine: LGPL 2.1+. See `THIRD-PARTY-NOTICES.md`.
+ElinDroid's own Wine-route code: MIT (`LICENSE`). Winlator core: LGPL 2.1 (`winlator/LICENSE`).
+Proton-Wine: LGPL 2.1+. Tools ported from StormDroid (`tools/unity/`): GPL-3.0 (`LICENSE-native`),
+Copyright (c) 2026 udarmolota. See `THIRD-PARTY-NOTICES.md`.

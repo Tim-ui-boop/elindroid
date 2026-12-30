@@ -108,10 +108,12 @@ public final class NativeLaunch {
         intent.putExtra(EXTRA_DATA_ARCHIVE, archive.getAbsolutePath());
         intent.putExtra(EXTRA_ENV, env.toArray(new String[0]));
         // Unity reads its command line from the "unity" extra. Elin's PC data contains no GLES
-        // shaders, so the Android player must use Vulkan instead of its default graphics API.
+        // shaders and BuildSettings lists Direct3D11 (2) instead of Vulkan (21), so pass both
+        // -force-vulkan and -force-gfx-without-build (otherwise Unity logs
+        // "Forced GfxDevice 'Vulkan' was not built from editor" and refuses to create it).
         // Optional test arguments use commas for spaces, e.g.
         // ELINDROID_UNITY_ARGS=-force-gfx-direct,-vulkan-disable-secondary-commandbuffers
-        StringBuilder unityArgs = new StringBuilder("-force-vulkan");
+        StringBuilder unityArgs = new StringBuilder("-force-vulkan -force-gfx-without-build");
         for (String e : env) {
             if (e.startsWith("ELINDROID_UNITY_ARGS=")) {
                 String args = e.substring("ELINDROID_UNITY_ARGS=".length()).replace(',', ' ').trim();

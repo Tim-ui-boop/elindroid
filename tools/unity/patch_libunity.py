@@ -58,6 +58,18 @@ CD_ISDIR_CALL = 0x4F82B8     # bl FileSystemEntry::IsDir (after Exists()==1)
 CD_ISDIR_TARGET = 0x509020
 FILESDIR_GSD_CALL = 0x600048 # bl getSpecialDir(externalFilesDir, filesDir)
 GET_SPECIAL_DIR = 0x600DF8
+GET_EXT_FILES_DIR_CALL = 0x600010  # bl Context::getExternalFilesDir(null)
+GET_EXT_FILES_DIR = 0x12BC9C8
+GET_FILES_DIR_CALL = 0x600038      # bl Context::getFilesDir()
+GET_FILES_DIR = 0x12BCAC4
+JNI_TLS_KEY_PAGE = 0x193F000
+JNI_TLS_KEY_OFF = 0xB40            # pthread_key_t for Unity's JNI error struct {int code; char msg[256];}
+PTHREAD_GETSPECIFIC_PLT = 0x14CE60
+S_CONTEXT_PAGE = 0x18FF000
+S_CONTEXT_OFF = 0xEC0              # s_Context (GlobalRef<jobject>*)
+CTX_EXT_MID_PAGE = 0x193C000
+CTX_EXT_MID_OFF = 0x858            # cached jmethodID for getExternalFilesDir
+CTX_INT_MID_OFF = 0x868            # cached jmethodID for getFilesDir
 MOV_W19_WZR = 0x2A1F03F3
 
 # Layout inside verified zero padding (0xBF2720..0xBF3714)
@@ -193,6 +205,13 @@ def build_diag_and_fix_stubs(sb: StubBuilder) -> dict:
     s_cd_isdir = sb.add_str("DIAG CreateDirectory Exists=1 IsDir('%s') -> %d")
     s_cdr_self = sb.add_str("FIX CreateDirectoryRecursive self-exists ok='%.*s'")
     s_gsd = sb.add_str("DIAG getSpecialDir(ext, int) -> '%.*s' (len=%zu)")
+    # Keep total stub bytes small; add_str packs tightly.
+    # Replace the first `cbz x9` check: use ldr x10, [x9] / ...? No, we already read ctx directly!
+    s_jni_err = sb.add_str("DIAG %s ctx=%p mid=%p file=%p inner=%p")
+    s_jni_tls = sb.add_str("DIAG %s tlsErr=%d msg='%s'")
+    s_name_ext = sb.add_str("getExternalFilesDir")
+    s_name_int = sb.add_str("getFilesDir")
+    s_empty_msg = sb.add_str("")
 
     def emit_csd_enter(va: int) -> list:
         # At 0x606c44: x0 = java::io::File const& (non-clobbered across call via save)
@@ -339,6 +358,66 @@ def build_diag_and_fix_stubs(sb: StubBuilder) -> dict:
         ]
         return c
 
+    # At 0x600010 / 0x600038, x0 = s_Context (*0x18ffec0) and x8 = out File*.
+    # Check that [x0] / [x8] don't rely on x0 after the call.
+    def emit_jni_dir_wrap(va: int, target_va: int, name_va: int, mid_off: int) -> list:
+        # Wraps Context::getExternalFilesDir(x0=ctx, x1=null, x8=out) or Context::getFilesDir(x0=ctx, x8=out).
+        # Calls the real method, then emits TWO log lines (so every call fits in BOOT_LOG_STUB's x0..x5 -> x2..x7):
+        #   1) "DIAG %s ctx=%p mid=%p file=%p inner=%p"
+        #   2) "DIAG %s tlsErr=%d msg='%s'"
+        # Note: allocate 32 bytes (sp+16 = saved Context*, sp+24 = saved out File*).
+        c = [
+            0xA9BE7BFD,  # stp x29, x30, [sp, #-32]!
+            0xA90123E0,  # stp x0, x8, [sp, #16]  (save Context*, out File*)
+            branch(0x94000000, va + 8, target_va),
+        ]
+        # Arg 1: %s name
+        c += adr_load(1, va + len(c) * 4, name_va)
+        c += [
+            # Arg 2: ctx jobject (deref GlobalRefWrapper -> ref -> jobject)
+            0xF9400BE9,  # ldr x9, [sp, #16]
+            0xD2800002,  # mov x2, #0
+            0xB4000089,  # cbz x9, +16
+            0xF9400129,  # ldr x9, [x9]
+            0xB4000049,  # cbz x9, +8
+            0xF9400122,  # ldr x2, [x9]
+        ]
+        # Arg 3: cached jmethodID
+        c += adr_load(9, va + len(c) * 4, CTX_EXT_MID_PAGE + mid_off)
+        c += [
+            0xF9400123,  # ldr x3, [x9]
+            # Arg 4 & 5: returned File* wrapper and inner jobject
+            0xF9400FE9,  # ldr x9, [sp, #24]
+            0xD2800004,  # mov x4, #0
+            0xD2800005,  # mov x5, #0
+            0xB4000089,  # cbz x9, +16
+            0xF9400124,  # ldr x4, [x9]
+            0xB4000044,  # cbz x4, +8
+            0xF9400085,  # ldr x5, [x4]
+        ]
+        c += sb.log_call(va + len(c) * 4, s_jni_err)
+        # Second line: read Unity's JNI TLS error slot (pthread_key at 0x193fb40)
+        c += adr_load(9, va + len(c) * 4, JNI_TLS_KEY_PAGE + JNI_TLS_KEY_OFF)
+        c += [
+            0xB9400120,  # ldr w0, [x9]
+            branch(0x94000000, va + (len(c) + 1) * 4, PTHREAD_GETSPECIFIC_PLT),
+            0xAA0003E9,  # mov x9, x0
+        ]
+        c += adr_load(1, va + len(c) * 4, name_va)
+        c += [0x2A1F03E2]  # mov w2, wzr
+        c += adr_load(3, va + len(c) * 4, s_empty_msg)
+        c += [
+            0xB4000069,  # cbz x9, +12
+            0xB9400122,  # ldr w2, [x9]
+            0x91001123,  # add x3, x9, #4
+        ]
+        c += sb.log_call(va + len(c) * 4, s_jni_tls)
+        c += [
+            0xA8C27BFD,  # ldp x29, x30, [sp], #32
+            0xD65F03C0,  # ret
+        ]
+        return c
+
     return {
         "csd_enter": sb.emit_code(emit_csd_enter),
         "csd_null": sb.emit_code(emit_csd_null),
@@ -347,6 +426,8 @@ def build_diag_and_fix_stubs(sb: StubBuilder) -> dict:
         "cd_isdir": sb.emit_code(emit_cd_isdir),
         "cdr_fix": sb.emit_code(emit_cdr_fix),
         "gsd_wrap": sb.emit_code(emit_gsd_wrap),
+        "ext_wrap": sb.emit_code(lambda va: emit_jni_dir_wrap(va, GET_EXT_FILES_DIR, s_name_ext, CTX_EXT_MID_OFF)),
+        "int_wrap": sb.emit_code(lambda va: emit_jni_dir_wrap(va, GET_FILES_DIR, s_name_int, CTX_INT_MID_OFF)),
     }
 
 
@@ -401,6 +482,8 @@ def main():
     expect_insn(CD_ISDIR_CALL, branch(0x94000000, CD_ISDIR_CALL, CD_ISDIR_TARGET), "CreateDirectory->IsDir")
     expect_insn(CDR_ENTRY_ADDR, CDR_ENTRY_ORIG, "CreateDirectoryRecursive entry")
     expect_insn(FILESDIR_GSD_CALL, branch(0x94000000, FILESDIR_GSD_CALL, GET_SPECIAL_DIR), "FilesDir->getSpecialDir")
+    expect_insn(GET_EXT_FILES_DIR_CALL, branch(0x94000000, GET_EXT_FILES_DIR_CALL, GET_EXT_FILES_DIR), "FilesDir->getExternalFilesDir")
+    expect_insn(GET_FILES_DIR_CALL, branch(0x94000000, GET_FILES_DIR_CALL, GET_FILES_DIR), "FilesDir->getFilesDir")
 
     sb = StubBuilder(STUB_POOL, 0xBF3714 - STUB_POOL)
     stubs = build_diag_and_fix_stubs(sb)
@@ -413,6 +496,8 @@ def main():
     struct.pack_into("<I", d, file_offset(d, CD_ISDIR_CALL), branch(0x94000000, CD_ISDIR_CALL, stubs["cd_isdir"]))
     struct.pack_into("<I", d, file_offset(d, CDR_ENTRY_ADDR), branch(0x14000000, CDR_ENTRY_ADDR, stubs["cdr_fix"]))
     struct.pack_into("<I", d, file_offset(d, FILESDIR_GSD_CALL), branch(0x94000000, FILESDIR_GSD_CALL, stubs["gsd_wrap"]))
+    struct.pack_into("<I", d, file_offset(d, GET_EXT_FILES_DIR_CALL), branch(0x94000000, GET_EXT_FILES_DIR_CALL, stubs["ext_wrap"]))
+    struct.pack_into("<I", d, file_offset(d, GET_FILES_DIR_CALL), branch(0x94000000, GET_FILES_DIR_CALL, stubs["int_wrap"]))
 
     open(dst, "wb").write(d)
     print(f"patched {dst} ({call_count} boot/dir log calls, {len(stubs)} diag/fix stubs, {sb.total_bytes()} bytes)")

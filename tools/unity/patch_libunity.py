@@ -9,7 +9,7 @@ udarmolota), tools/unity/patch_libunity.py. ElinDroid's native module is GPL-3.0
         0x5deab8  b.ne <error>    ->  nop
   * the one dlopen("libvulkan.so") name -> "libvkshim.so" (same length; the Vulkan shim in
     unity/src/main/cpp/vkshim loads the system libvulkan.so itself).
-  * early-boot diagnostics: DebugStringToFile calls inside UnityInitApplication (0x60cab8..0x60df04)
+  * early-boot diagnostics: DebugStringToFile calls inside UnityInitApplication (0x60cab8..0x60df84)
     are redirected to a tiny logcat adapter in verified alignment padding. Release Unity otherwise
     discards those messages, including its IL2CPP resource-extraction failures. Only this startup
     function is changed, so this does not create per-frame log spam.
@@ -34,7 +34,7 @@ BOOT_LOG_STUB = 0xBF2720
 UNITY_TAG = 0x141785E
 ANDROID_LOG_PRINT_PLT = 0x14B9E0
 DEBUG_STRING_TO_FILE = 0xD17B84
-UNITY_INIT_START, UNITY_INIT_END = 0x60CAB8, 0x60DF04
+UNITY_INIT_START, UNITY_INIT_END = 0x60CAB8, 0x60DF84
 
 
 def branch(opcode: int, source: int, target: int) -> int:
@@ -54,13 +54,13 @@ def adrp(rd: int, source: int, target: int) -> int:
 def boot_log_stub() -> list:
     """AArch64 adapter: DebugStringToFile(fmt, ...) -> __android_log_print(4, "Unity", fmt, ...).
 
-    The new call has two more fixed arguments, so the last two register variadic arguments move to
-    the outgoing stack area. The caller's original stack arguments follow them unchanged.
+    Saves x29/x30 across the PLT call (otherwise `ret` loops forever on the epilogue). All 11
+    redirected startup calls in UnityInitApplication pass at most 3 format arguments (x0..x3),
+    so shifting x0..x5 -> x2..x7 forwards every argument without altering caller stack layout.
     """
     mov = lambda rd, rm: 0xAA0003E0 | (rm << 16) | rd
     code = [
-        0xD10083FF,             # sub sp, sp, #32
-        0xA9001FE6,             # stp x6, x7, [sp]
+        0xA9BF7BFD,             # stp x29, x30, [sp, #-16]!
         mov(7, 5), mov(6, 4), mov(5, 3), mov(4, 2), mov(3, 1), mov(2, 0),
     ]
     pc = BOOT_LOG_STUB + len(code) * 4
@@ -69,7 +69,7 @@ def boot_log_stub() -> list:
         0x91217821,             # add x1, x1, #0x85e
         0x52800080,             # mov w0, #4 (ANDROID_LOG_INFO)
         branch(0x94000000, pc + 12, ANDROID_LOG_PRINT_PLT),
-        0x910083FF,             # add sp, sp, #32
+        0xA8C17BFD,             # ldp x29, x30, [sp], #16
         0xD65F03C0,             # ret
     ]
     return code
@@ -104,7 +104,7 @@ def main():
     # original call instruction before changing anything; a different Unity build must fail closed.
     stub = boot_log_stub()
     stub_off = file_offset(d, BOOT_LOG_STUB)
-    if d[stub_off:stub_off + 64] != bytes(64):
+    if d[stub_off:stub_off + len(stub) * 4] != bytes(len(stub) * 4):
         raise SystemExit("boot-log padding is not empty in the analysed libunity")
     call_count = 0
     for va in range(UNITY_INIT_START, UNITY_INIT_END, 4):
@@ -112,8 +112,8 @@ def main():
         if struct.unpack_from("<I", d, off)[0] == branch(0x94000000, va, DEBUG_STRING_TO_FILE):
             struct.pack_into("<I", d, off, branch(0x94000000, va, BOOT_LOG_STUB))
             call_count += 1
-    if call_count < 10:
-        raise SystemExit(f"unexpected UnityInitApplication layout: only {call_count} debug calls")
+    if call_count != 12:
+        raise SystemExit(f"unexpected UnityInitApplication layout: expected 12 debug calls, got {call_count}")
     for i, insn in enumerate(stub):
         struct.pack_into("<I", d, stub_off + i * 4, insn)
 

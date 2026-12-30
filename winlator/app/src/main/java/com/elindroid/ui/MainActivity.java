@@ -49,6 +49,7 @@ public class MainActivity extends AppCompatActivity {
         if (!hasStoragePermission()) requestStoragePermission();
         refresh();
         if (ElinRuntime.gameDir(this) != null && DriverManager.hasDriver(this)
+            && ElinRuntime.bundledVersion(this) != null
             && (!ElinRuntime.isInstalled(this) || !ElinRuntime.isPrefixReady(this))) installRuntime();
     }
 
@@ -232,7 +233,13 @@ public class MainActivity extends AppCompatActivity {
         folderButton.setEnabled(!busy);
         driverButton.setEnabled(!busy);
         String msg = "";
-        if (ElinRuntime.isInstalled(this)) {
+        if (ElinRuntime.bundledVersion(this) == null) {
+            msg = NativeLaunch.isSupported(this)
+                ? (game == null ? "Native-only build. Choose your Elin folder, then tap Play — Native engine."
+                    : "Native-only build ready. Tap Play — Native engine (experimental).")
+                : "No Wine runtime bundled in this build.";
+        }
+        else if (ElinRuntime.isInstalled(this)) {
             if (!ElinRuntime.isPrefixReady(this)) {
                 msg = "Proton prefix needs setup before first play.";
             }
@@ -278,7 +285,8 @@ public class MainActivity extends AppCompatActivity {
                 progress.setVisibility(View.GONE);
                 if (err != null) status.setText("Driver rejected: " + err);
                 refresh();
-                if (err == null && (!ElinRuntime.isInstalled(this) || !ElinRuntime.isPrefixReady(this))) installRuntime();
+                if (err == null && ElinRuntime.bundledVersion(this) != null
+                    && (!ElinRuntime.isInstalled(this) || !ElinRuntime.isPrefixReady(this))) installRuntime();
             });
         }, "DriverImport").start();
     }
@@ -334,7 +342,8 @@ public class MainActivity extends AppCompatActivity {
         }
         ElinRuntime.setGameDir(this, dir);
         refresh();
-        if (DriverManager.hasDriver(this) && (!ElinRuntime.isInstalled(this) || !ElinRuntime.isPrefixReady(this))) installRuntime();
+        if (DriverManager.hasDriver(this) && ElinRuntime.bundledVersion(this) != null
+            && (!ElinRuntime.isInstalled(this) || !ElinRuntime.isPrefixReady(this))) installRuntime();
     }
 
     private void installRuntime() {

@@ -66,4 +66,7 @@ android {
 
 dependencies {
     implementation files(new File(preparedDir, 'libs/unity-classes.jar'))
+    // libunity.so looks up com.google.androidgamesdk.ChoreographerCallback and SwappyDisplayManager
+    // during JNI_OnLoad (even without the native Swappy wrapper).
+    implementation 'androidx.games:games-frame-pacing:1.10.0'
 }

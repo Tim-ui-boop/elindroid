@@ -6,8 +6,10 @@
 -keep class com.elindroid.** { *; }
 -keepclassmembers class * { native <methods>; }
 
-# Unity's player classes (unity-classes.jar) are looked up by libunity through JNI.
+# Unity's player classes (unity-classes.jar) and Android Game SDK helpers are looked up by libunity
+# through JNI during JNI_OnLoad.
 -keep class com.unity3d.player.** { *; }
+-keep class com.google.androidgamesdk.** { *; }
 -keep class com.elindroid.nativeunity.** { *; }
 
 # Unity's player references Play Asset Delivery classes it only uses when a game ships Android asset

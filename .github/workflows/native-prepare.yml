@@ -4,9 +4,12 @@ name: Native prepare (Unity 2021.3.45f2)
 # Support package and Linux editor, runs tools/unity/prepare_unity.sh, verifies libunity.so's
 # SHA-256 and uploads the prepared player set as an artifact.
 #
-# Manual only (workflow_dispatch): this job downloads ~4 GB from Unity and must not run on every push.
+# Runs only on the native-unity branch (workflow_dispatch is not available until the workflow is
+# on the default branch; pushing to main triggers the Wine APK build, so this stays off main).
 
 on:
+  push:
+    branches: [native-unity]
   workflow_dispatch:
 
 permissions:

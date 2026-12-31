@@ -39,6 +39,7 @@ public final class NativeLaunch {
     /** Intent extras read by NativeUnityActivity (keep in sync with unity-native/). */
     public static final String EXTRA_DATA_ARCHIVE = "elindroid.dataArchive";
     public static final String EXTRA_ENV = "elindroid.env";
+    public static final String EXTRA_OVERLAY = "elindroid.overlay";
     /** Where the player finds its own files in the APK (the parsed asset folder "bin/Data"). */
     private static final String PLAYER_ASSETS = "bin/Data";
     /** Android UnityEngine modules + Unix BCL copied out of the APK, over the game's Windows copies. */
@@ -120,6 +121,8 @@ public final class NativeLaunch {
                 if (!args.isEmpty()) unityArgs.append(' ').append(args);
             }
         }
+        // Pass our Winlator-style touch-to-mouse overlay so Elin's legacy mouse UI is clickable.
+        intent.putExtra(EXTRA_OVERLAY, "com.elindroid.nativeunity.NativeTouchOverlay");
         intent.putExtra("unity", unityArgs.toString());
         Log.i(TAG, "Unity arguments: " + unityArgs);
         return intent;

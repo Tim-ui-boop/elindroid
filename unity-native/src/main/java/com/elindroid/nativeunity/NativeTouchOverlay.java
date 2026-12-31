@@ -45,6 +45,35 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
     private static native void nativeMouseMove(float nx, float ny);
     private static native void nativeMouseButton(int button, boolean down, float nx, float ny);
     private static native void nativeMouseScroll(float sx, float sy, float nx, float ny);
+    private static native void nativeKey(int unityKeyCode, boolean down);
+    private static native void nativeReleaseAllKeys();
+
+    /** Last normalized mouse cursor position so virtual mouse/wheel buttons act at the cursor. */
+    private float lastNormX = 0.5f, lastNormY = 0.5f;
+
+    /** Called by the customizable virtual button overlay to inject any UnityEngine.KeyCode. */
+    public void sendVirtualKey(int unityKeyCode, boolean down) {
+        if (!ensureNative()) return;
+        nativeKey(unityKeyCode, down);
+    }
+
+    /** Called by virtual mouse buttons (LMB/RMB/MMB) at the current cursor position. */
+    public void sendVirtualMouseButton(int button, boolean down) {
+        if (!ensureNative()) return;
+        nativeMouseButton(button, down, lastNormX, lastNormY);
+    }
+
+    /** Called by virtual scroll wheel buttons at the current cursor position. */
+    public void sendVirtualScroll(float vscroll) {
+        if (!ensureNative()) return;
+        nativeMouseScroll(0f, vscroll, lastNormX, lastNormY);
+    }
+
+    /** Releases all held virtual keys and mouse buttons (e.g. when pausing or entering editor). */
+    public void releaseAllVirtualInputs() {
+        if (!ensureNative()) return;
+        nativeReleaseAllKeys();
+    }
 
     private static boolean ensureNative() {
         if (nativeReady) return true;
@@ -242,7 +271,79 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
     @Override
     public boolean onKey(View v, int keyCode, KeyEvent event) {
         if (host == null) return false;
+        int uk = androidKeyCodeToUnity(keyCode);
+        if (uk > 0 && ensureNative()) {
+            int action = event.getAction();
+            if (action == KeyEvent.ACTION_DOWN) {
+                nativeKey(uk, true);
+                return true;
+            } else if (action == KeyEvent.ACTION_UP) {
+                nativeKey(uk, false);
+                return true;
+            }
+        }
         return host.injectInputEvent(event);
+    }
+
+    private static int androidKeyCodeToUnity(int keyCode) {
+        if (keyCode >= KeyEvent.KEYCODE_A && keyCode <= KeyEvent.KEYCODE_Z)
+            return 'a' + (keyCode - KeyEvent.KEYCODE_A);
+        if (keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9)
+            return '0' + (keyCode - KeyEvent.KEYCODE_0);
+        if (keyCode >= KeyEvent.KEYCODE_F1 && keyCode <= KeyEvent.KEYCODE_F12)
+            return 282 + (keyCode - KeyEvent.KEYCODE_F1);
+        if (keyCode >= KeyEvent.KEYCODE_NUMPAD_0 && keyCode <= KeyEvent.KEYCODE_NUMPAD_9)
+            return 256 + (keyCode - KeyEvent.KEYCODE_NUMPAD_0);
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_SPACE: return 32;
+            case KeyEvent.KEYCODE_ENTER: return 13;
+            case KeyEvent.KEYCODE_ESCAPE: return 27;
+            case KeyEvent.KEYCODE_TAB: return 9;
+            case KeyEvent.KEYCODE_DEL: return 8;
+            case KeyEvent.KEYCODE_FORWARD_DEL: return 127;
+            case KeyEvent.KEYCODE_INSERT: return 277;
+            case KeyEvent.KEYCODE_MOVE_HOME: return 278;
+            case KeyEvent.KEYCODE_MOVE_END: return 279;
+            case KeyEvent.KEYCODE_PAGE_UP: return 280;
+            case KeyEvent.KEYCODE_PAGE_DOWN: return 281;
+            case KeyEvent.KEYCODE_DPAD_UP: return 273;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return 274;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return 275;
+            case KeyEvent.KEYCODE_DPAD_LEFT: return 276;
+            case KeyEvent.KEYCODE_SHIFT_LEFT: return 304;
+            case KeyEvent.KEYCODE_SHIFT_RIGHT: return 303;
+            case KeyEvent.KEYCODE_CTRL_LEFT: return 306;
+            case KeyEvent.KEYCODE_CTRL_RIGHT: return 305;
+            case KeyEvent.KEYCODE_ALT_LEFT: return 308;
+            case KeyEvent.KEYCODE_ALT_RIGHT: return 307;
+            case KeyEvent.KEYCODE_META_LEFT: return 310;
+            case KeyEvent.KEYCODE_META_RIGHT: return 309;
+            case KeyEvent.KEYCODE_CAPS_LOCK: return 301;
+            case KeyEvent.KEYCODE_NUM_LOCK: return 300;
+            case KeyEvent.KEYCODE_SCROLL_LOCK: return 302;
+            case KeyEvent.KEYCODE_MINUS: return 45;
+            case KeyEvent.KEYCODE_EQUALS: return 61;
+            case KeyEvent.KEYCODE_LEFT_BRACKET: return 91;
+            case KeyEvent.KEYCODE_RIGHT_BRACKET: return 93;
+            case KeyEvent.KEYCODE_BACKSLASH: return 92;
+            case KeyEvent.KEYCODE_SEMICOLON: return 59;
+            case KeyEvent.KEYCODE_APOSTROPHE: return 39;
+            case KeyEvent.KEYCODE_GRAVE: return 96;
+            case KeyEvent.KEYCODE_COMMA: return 44;
+            case KeyEvent.KEYCODE_PERIOD: return 46;
+            case KeyEvent.KEYCODE_SLASH: return 47;
+            case KeyEvent.KEYCODE_NUMPAD_DOT: return 266;
+            case KeyEvent.KEYCODE_NUMPAD_DIVIDE: return 267;
+            case KeyEvent.KEYCODE_NUMPAD_MULTIPLY: return 268;
+            case KeyEvent.KEYCODE_NUMPAD_SUBTRACT: return 269;
+            case KeyEvent.KEYCODE_NUMPAD_ADD: return 270;
+            case KeyEvent.KEYCODE_NUMPAD_ENTER: return 271;
+            case KeyEvent.KEYCODE_NUMPAD_EQUALS: return 272;
+            case KeyEvent.KEYCODE_BREAK: return 19;
+            case KeyEvent.KEYCODE_SYSRQ: return 316;
+            case KeyEvent.KEYCODE_MENU: return 319;
+            default: return 0;
+        }
     }
 
     @Override
@@ -328,12 +429,16 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
     private void sendMove(float ox, float oy) {
         if (!ensureNative()) return;
         float[] n = toNormalized(ox, oy);
+        lastNormX = n[0];
+        lastNormY = n[1];
         nativeMouseMove(n[0], n[1]);
     }
 
     private void sendButton(float ox, float oy, int button, boolean down, String reason) {
         if (!ensureNative()) return;
         float[] n = toNormalized(ox, oy);
+        lastNormX = n[0];
+        lastNormY = n[1];
         Log.i(TAG, reason + " btn=" + button + (down ? " DOWN" : " UP")
                 + " raw=(" + Math.round(ox) + "," + Math.round(oy) + ")"
                 + " norm=(" + format3(n[0]) + "," + format3(n[1]) + ")");
@@ -343,6 +448,8 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
     private void sendClick(float ox, float oy, int button, String reason) {
         if (!ensureNative()) return;
         float[] n = toNormalized(ox, oy);
+        lastNormX = n[0];
+        lastNormY = n[1];
         Log.i(TAG, reason + " click btn=" + button
                 + " raw=(" + Math.round(ox) + "," + Math.round(oy) + ")"
                 + " norm=(" + format3(n[0]) + "," + format3(n[1]) + ")");
@@ -359,6 +466,8 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
     private void sendScroll(float ox, float oy, float vscroll) {
         if (!ensureNative()) return;
         float[] n = toNormalized(ox, oy);
+        lastNormX = n[0];
+        lastNormY = n[1];
         Log.i(TAG, "scroll v=" + vscroll + " norm=(" + format3(n[0]) + "," + format3(n[1]) + ")");
         nativeMouseScroll(0f, vscroll, n[0], n[1]);
     }

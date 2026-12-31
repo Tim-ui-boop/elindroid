@@ -303,20 +303,29 @@ IL2MONO_API jint JNICALL Java_com_stormdroid_game_NativeInput_nativeGetCursorSta
 
 // ------------------------------------------------------------------ direct virtual mouse (legacy Input)
 //
-// Elin uses Unity's legacy mouse API (UnityEngine.Input.mousePosition, GetMouseButton*, StandaloneInputModule)
-// rather than Input.GetTouch(). On Android, injecting synthetic SOURCE_MOUSE MotionEvents through
-// UnityPlayer.injectEvent() failed to register clicks reliably. Instead, we intercept the legacy Input
-// icalls directly and feed them from NativeTouchOverlay over JNI, scaled by Screen.width / Screen.height.
+// ------------------------------------------------------------------ virtual mouse & keyboard (legacy UnityEngine.Input)
+//
+// Elin uses Unity's legacy Input API (UnityEngine.Input.mousePosition, GetMouseButton*, GetKey*,
+// anyKey, inputString, StandaloneInputModule) rather than Input.GetTouch(). On Android, injecting
+// synthetic SOURCE_MOUSE MotionEvents through UnityPlayer.injectEvent() failed to register clicks
+// reliably, and on-screen buttons need every keyboard key (Esc, Tab, F1-F15, modifiers, symbols,
+// arrows, numpad, etc.) as well as mouse buttons and scroll wheel. Instead, we intercept the legacy
+// Input icalls directly and feed them from NativeTouchOverlay over JNI, scaled by Screen.width /
+// Screen.height.
 //
 // Per-frame edge latching (keyed on Time.frameCount):
-//   - Press and release edges are queued into per-button FIFOs (so a quick tap between two slow frames
-//     still produces a distinct GetMouseButtonDown frame followed by a GetMouseButtonUp frame).
-//   - At most one edge transition per button is popped per Unity frame.
-//   - While a button's Down edge is active this frame, GetMouseButton(btn) also returns true so both
-//     edge-based (GetMouseButtonDown) and level-based (GetMouseButton) UI checks agree.
+//   - Press and release edges are queued into per-button / per-key FIFOs (so a quick tap between
+//     two slow frames still produces a distinct Down frame followed by an Up frame).
+//   - At most one edge transition per button/key is popped per Unity frame.
+//   - While a button or key's Down edge is active this frame, GetMouseButton/GetKey also returns
+//     true so both edge-based and level-based checks agree.
+//   - Real hardware keyboard/mouse events still fall through via the original icalls OR'd together.
 
 #define VMOUSE_BUTTONS 3
 #define VMOUSE_QUEUE_CAP 32
+#define VKEY_MAX 330            // covers UnityEngine.KeyCode 0..329 (Mouse0..Mouse6 included)
+#define VKEY_EDGE_CAP 256
+#define VKEY_STR_CAP 64
 
 typedef struct { float x, y, z; } VMouseVec3;
 typedef struct { float x, y; } VMouseVec2;
@@ -328,6 +337,10 @@ typedef int32_t (*GetTouchCountFn)(void);
 typedef void (*GetMousePosInjectedFn)(VMouseVec3* out);
 typedef void (*GetMouseScrollInjectedFn)(VMouseVec2* out);
 typedef uint8_t (*GetMouseButtonFn)(int32_t button);
+typedef uint8_t (*GetKeyIntFn)(int32_t key);
+typedef uint8_t (*GetKeyStringFn)(void* mono_str);
+typedef uint8_t (*GetAnyKeyFn)(void);
+typedef void* (*GetInputStringFn)(void);
 
 static GetFrameCountFn g_orig_get_frame_count;
 static GetScreenDimFn g_orig_get_screen_width;
@@ -339,6 +352,21 @@ static GetMouseScrollInjectedFn g_orig_get_mouse_scroll;
 static GetMouseButtonFn g_orig_get_mouse_button;
 static GetMouseButtonFn g_orig_get_mouse_button_down;
 static GetMouseButtonFn g_orig_get_mouse_button_up;
+static GetKeyIntFn g_orig_get_key_int;
+static GetKeyIntFn g_orig_get_key_down_int;
+static GetKeyIntFn g_orig_get_key_up_int;
+static GetKeyStringFn g_orig_get_key_str;
+static GetKeyStringFn g_orig_get_key_down_str;
+static GetKeyStringFn g_orig_get_key_up_str;
+static GetAnyKeyFn g_orig_get_any_key;
+static GetAnyKeyFn g_orig_get_any_key_down;
+static GetInputStringFn g_orig_get_input_string;
+
+typedef struct
+{
+    int16_t key;
+    uint8_t down;
+} VKeyEdge;
 
 typedef struct
 {
@@ -355,8 +383,24 @@ typedef struct
     uint8_t queue[VMOUSE_BUTTONS][VMOUSE_QUEUE_CAP]; // 1 = down, 0 = up
     unsigned q_head[VMOUSE_BUTTONS];
     unsigned q_count[VMOUSE_BUTTONS];
+
+    // Virtual keyboard state (indexed by UnityEngine.KeyCode 0..VKEY_MAX-1)
+    bool key_held[VKEY_MAX];
+    bool key_down_frame[VKEY_MAX];
+    bool key_up_frame[VKEY_MAX];
+    int key_held_count;
+    bool any_key_down_frame;
+    VKeyEdge key_q[VKEY_EDGE_CAP];
+    unsigned key_q_head;
+    unsigned key_q_count;
+    char input_str_pending[VKEY_STR_CAP];
+    unsigned input_str_pending_len;
+    char input_str_frame[VKEY_STR_CAP];
+    unsigned input_str_frame_len;
+
     unsigned log_poll_count;
     unsigned log_edge_count;
+    unsigned log_key_count;
 } VMouseState;
 
 static VMouseState g_vmouse;
@@ -366,6 +410,153 @@ static float clamp01(float v)
 {
     if (!isfinite(v)) return 0.5f;
     return v < 0.f ? 0.f : (v > 1.f ? 1.f : v);
+}
+
+static bool ascii_ieq(const char* a, const char* b)
+{
+    for (; *a && *b; a++, b++)
+    {
+        unsigned char ca = (unsigned char)*a;
+        unsigned char cb = (unsigned char)*b;
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+        if (ca != cb) return false;
+    }
+    return *a == 0 && *b == 0;
+}
+
+// Converts Unity legacy Input.GetKey("...") string names to UnityEngine.KeyCode values.
+static int32_t unity_key_name_to_code(const char* name)
+{
+    if (!name || !name[0]) return 0;
+    if (name[1] == 0)
+    {
+        unsigned char c = (unsigned char)name[0];
+        if (c >= 'A' && c <= 'Z') return (int32_t)(c + ('a' - 'A'));
+        if (c >= 32 && c <= 126) return (int32_t)c;
+        return 0;
+    }
+    if ((name[0] == 'f' || name[0] == 'F') && name[1] >= '1' && name[1] <= '9')
+    {
+        int n = atoi(name + 1);
+        if (n >= 1 && n <= 15) return 281 + n;
+    }
+    if (name[0] == '[' && name[1] && name[2] == ']' && name[3] == 0)
+    {
+        char ch = name[1];
+        if (ch >= '0' && ch <= '9') return 256 + (ch - '0');
+        if (ch == '.') return 266;
+        if (ch == '/') return 267;
+        if (ch == '*') return 268;
+        if (ch == '-') return 269;
+        if (ch == '+') return 270;
+        if (ch == '=') return 272;
+    }
+    if (ascii_ieq(name, "enter")) return 271;
+    if (ascii_ieq(name, "return")) return 13;
+    if (ascii_ieq(name, "escape") || ascii_ieq(name, "esc")) return 27;
+    if (ascii_ieq(name, "space")) return 32;
+    if (ascii_ieq(name, "tab")) return 9;
+    if (ascii_ieq(name, "backspace")) return 8;
+    if (ascii_ieq(name, "delete")) return 127;
+    if (ascii_ieq(name, "insert")) return 277;
+    if (ascii_ieq(name, "home")) return 278;
+    if (ascii_ieq(name, "end")) return 279;
+    if (ascii_ieq(name, "page up") || ascii_ieq(name, "pageup")) return 280;
+    if (ascii_ieq(name, "page down") || ascii_ieq(name, "pagedown")) return 281;
+    if (ascii_ieq(name, "up")) return 273;
+    if (ascii_ieq(name, "down")) return 274;
+    if (ascii_ieq(name, "right")) return 275;
+    if (ascii_ieq(name, "left")) return 276;
+    if (ascii_ieq(name, "left shift")) return 304;
+    if (ascii_ieq(name, "right shift")) return 303;
+    if (ascii_ieq(name, "left ctrl")) return 306;
+    if (ascii_ieq(name, "right ctrl")) return 305;
+    if (ascii_ieq(name, "left alt")) return 308;
+    if (ascii_ieq(name, "right alt")) return 307;
+    if (ascii_ieq(name, "alt gr")) return 313;
+    if (ascii_ieq(name, "left cmd") || ascii_ieq(name, "left meta")) return 310;
+    if (ascii_ieq(name, "right cmd") || ascii_ieq(name, "right meta")) return 309;
+    if (ascii_ieq(name, "caps lock")) return 301;
+    if (ascii_ieq(name, "numlock") || ascii_ieq(name, "num lock")) return 300;
+    if (ascii_ieq(name, "scroll lock")) return 302;
+    if (ascii_ieq(name, "pause")) return 19;
+    if (ascii_ieq(name, "clear")) return 12;
+    if (ascii_ieq(name, "print screen") || ascii_ieq(name, "print")) return 316;
+    if (ascii_ieq(name, "sys req")) return 317;
+    if (ascii_ieq(name, "break")) return 318;
+    if (ascii_ieq(name, "menu")) return 319;
+    if (ascii_ieq(name, "help")) return 315;
+    if (ascii_ieq(name, "mouse 0")) return 323;
+    if (ascii_ieq(name, "mouse 1")) return 324;
+    if (ascii_ieq(name, "mouse 2")) return 325;
+    if (ascii_ieq(name, "mouse 3")) return 326;
+    if (ascii_ieq(name, "mouse 4")) return 327;
+    if (ascii_ieq(name, "mouse 5")) return 328;
+    if (ascii_ieq(name, "mouse 6")) return 329;
+    return 0;
+}
+
+// Returns the ASCII character emitted into Input.inputString on key-down, or 0 for non-text keys.
+static char keycode_to_input_char(int32_t key, bool shifted)
+{
+    if (key >= 'a' && key <= 'z') return (char)(shifted ? (key - ('a' - 'A')) : key);
+    if (key >= '0' && key <= '9')
+    {
+        if (!shifted) return (char)key;
+        static const char shift_num[10] = { ')', '!', '@', '#', '$', '%', '^', '&', '*', '(' };
+        return shift_num[key - '0'];
+    }
+    if (key >= 256 && key <= 265) return (char)('0' + (key - 256));
+    switch (key)
+    {
+        case 8: return '\b';
+        case 9: return '\t';
+        case 13:
+        case 271: return '\r';
+        case 32: return ' ';
+        case 45: return shifted ? '_' : '-';
+        case 61: return shifted ? '+' : '=';
+        case 91: return shifted ? '{' : '[';
+        case 93: return shifted ? '}' : ']';
+        case 92: return shifted ? '|' : '\\';
+        case 59: return shifted ? ':' : ';';
+        case 39: return shifted ? '"' : '\'';
+        case 96: return shifted ? '~' : '`';
+        case 44: return shifted ? '<' : ',';
+        case 46: return shifted ? '>' : '.';
+        case 47: return shifted ? '?' : '/';
+        case 266: return '.';
+        case 267: return '/';
+        case 268: return '*';
+        case 269: return '-';
+        case 270: return '+';
+        case 272: return '=';
+        default:
+            if (key >= 33 && key <= 126) return (char)key;
+            return 0;
+    }
+}
+
+static void vkey_push_input_char_locked(char ch)
+{
+    if (!ch || g_vmouse.input_str_pending_len + 1 >= VKEY_STR_CAP) return;
+    g_vmouse.input_str_pending[g_vmouse.input_str_pending_len++] = ch;
+    g_vmouse.input_str_pending[g_vmouse.input_str_pending_len] = '\0';
+}
+
+static void vkey_push_edge_locked(int32_t key, bool down)
+{
+    if (key <= 0 || key >= VKEY_MAX) return;
+    if (g_vmouse.key_q_count >= VKEY_EDGE_CAP)
+    {
+        g_vmouse.key_q_head = (g_vmouse.key_q_head + 1) % VKEY_EDGE_CAP;
+        g_vmouse.key_q_count--;
+    }
+    unsigned tail = (g_vmouse.key_q_head + g_vmouse.key_q_count) % VKEY_EDGE_CAP;
+    g_vmouse.key_q[tail].key = (int16_t)key;
+    g_vmouse.key_q[tail].down = down ? 1 : 0;
+    g_vmouse.key_q_count++;
 }
 
 // Called with g_vmouse_lock held. Advances latched per-frame edges when Time.frameCount changes.
@@ -382,6 +573,19 @@ static void vmouse_advance_frame_locked(void)
     g_vmouse.frame_scroll_y = g_vmouse.scroll_y;
     g_vmouse.scroll_x = 0.f;
     g_vmouse.scroll_y = 0.f;
+
+    g_vmouse.any_key_down_frame = false;
+    g_vmouse.input_str_frame_len = g_vmouse.input_str_pending_len;
+    if (g_vmouse.input_str_pending_len > 0)
+    {
+        memcpy(g_vmouse.input_str_frame, g_vmouse.input_str_pending, g_vmouse.input_str_pending_len + 1);
+        g_vmouse.input_str_pending_len = 0;
+        g_vmouse.input_str_pending[0] = '\0';
+    }
+    else
+    {
+        g_vmouse.input_str_frame[0] = '\0';
+    }
 
     for (int b = 0; b < VMOUSE_BUTTONS; b++)
     {
@@ -409,6 +613,65 @@ static void vmouse_advance_frame_locked(void)
                      frame, b, down ? "DOWN" : "UP", g_vmouse.nx, g_vmouse.ny);
             }
         }
+    }
+
+    // Clear last frame's key edges, then apply at most one queued edge per key this frame.
+    memset(g_vmouse.key_down_frame, 0, sizeof(g_vmouse.key_down_frame));
+    memset(g_vmouse.key_up_frame, 0, sizeof(g_vmouse.key_up_frame));
+
+    unsigned remaining = g_vmouse.key_q_count;
+    unsigned i = 0;
+    bool touched[VKEY_MAX];
+    memset(touched, 0, sizeof(touched));
+    while (i < remaining)
+    {
+        unsigned idx = (g_vmouse.key_q_head + i) % VKEY_EDGE_CAP;
+        int16_t k = g_vmouse.key_q[idx].key;
+        uint8_t down = g_vmouse.key_q[idx].down;
+        if (!touched[k])
+        {
+            touched[k] = true;
+            // Remove from queue by compacting in place when needed.
+            if (i == 0)
+            {
+                g_vmouse.key_q_head = (g_vmouse.key_q_head + 1) % VKEY_EDGE_CAP;
+                g_vmouse.key_q_count--;
+                remaining--;
+            }
+            else
+            {
+                for (unsigned j = i; j + 1 < remaining; j++)
+                {
+                    unsigned dst = (g_vmouse.key_q_head + j) % VKEY_EDGE_CAP;
+                    unsigned src = (g_vmouse.key_q_head + j + 1) % VKEY_EDGE_CAP;
+                    g_vmouse.key_q[dst] = g_vmouse.key_q[src];
+                }
+                g_vmouse.key_q_count--;
+                remaining--;
+            }
+            if (down)
+            {
+                if (!g_vmouse.key_held[k])
+                    g_vmouse.key_held_count++;
+                g_vmouse.key_held[k] = true;
+                g_vmouse.key_down_frame[k] = true;
+                g_vmouse.any_key_down_frame = true;
+            }
+            else
+            {
+                if (g_vmouse.key_held[k] && g_vmouse.key_held_count > 0)
+                    g_vmouse.key_held_count--;
+                g_vmouse.key_held[k] = false;
+                g_vmouse.key_up_frame[k] = true;
+            }
+            if (g_vmouse.log_key_count < 80)
+            {
+                g_vmouse.log_key_count++;
+                LOGI("vkey frame=%d code=%d edge=%s held=%d", frame, (int)k, down ? "DOWN" : "UP", g_vmouse.key_held_count);
+            }
+            continue;
+        }
+        i++;
     }
 }
 
@@ -491,35 +754,172 @@ static void vmouse_get_scroll_injected(VMouseVec2* out)
 
 static uint8_t vmouse_get_button(int32_t button)
 {
+    uint8_t orig = g_orig_get_mouse_button ? (g_orig_get_mouse_button(button) ? 1 : 0) : 0;
     if (button < 0 || button >= VMOUSE_BUTTONS)
-        return g_orig_get_mouse_button ? (g_orig_get_mouse_button(button) ? 1 : 0) : 0;
+        return orig;
     pthread_mutex_lock(&g_vmouse_lock);
     vmouse_advance_frame_locked();
-    uint8_t r = (g_vmouse.held[button] || g_vmouse.down_this_frame[button]) ? 1 : 0;
+    uint8_t r = (g_vmouse.held[button] || g_vmouse.down_this_frame[button] || orig) ? 1 : 0;
     pthread_mutex_unlock(&g_vmouse_lock);
     return r;
 }
 
 static uint8_t vmouse_get_button_down(int32_t button)
 {
+    uint8_t orig = g_orig_get_mouse_button_down ? (g_orig_get_mouse_button_down(button) ? 1 : 0) : 0;
     if (button < 0 || button >= VMOUSE_BUTTONS)
-        return g_orig_get_mouse_button_down ? (g_orig_get_mouse_button_down(button) ? 1 : 0) : 0;
+        return orig;
     pthread_mutex_lock(&g_vmouse_lock);
     vmouse_advance_frame_locked();
-    uint8_t r = g_vmouse.down_this_frame[button] ? 1 : 0;
+    uint8_t r = (g_vmouse.down_this_frame[button] || orig) ? 1 : 0;
     pthread_mutex_unlock(&g_vmouse_lock);
     return r;
 }
 
 static uint8_t vmouse_get_button_up(int32_t button)
 {
+    uint8_t orig = g_orig_get_mouse_button_up ? (g_orig_get_mouse_button_up(button) ? 1 : 0) : 0;
     if (button < 0 || button >= VMOUSE_BUTTONS)
-        return g_orig_get_mouse_button_up ? (g_orig_get_mouse_button_up(button) ? 1 : 0) : 0;
+        return orig;
     pthread_mutex_lock(&g_vmouse_lock);
     vmouse_advance_frame_locked();
-    uint8_t r = g_vmouse.up_this_frame[button] ? 1 : 0;
+    uint8_t r = (g_vmouse.up_this_frame[button] || orig) ? 1 : 0;
     pthread_mutex_unlock(&g_vmouse_lock);
     return r;
+}
+
+static uint8_t vkey_get_int(int32_t key)
+{
+    uint8_t orig = g_orig_get_key_int ? (g_orig_get_key_int(key) ? 1 : 0) : 0;
+    if (key <= 0 || key >= VKEY_MAX)
+        return orig;
+    pthread_mutex_lock(&g_vmouse_lock);
+    vmouse_advance_frame_locked();
+    bool virt = g_vmouse.key_held[key] || g_vmouse.key_down_frame[key];
+    if (key >= 323 && key <= 325)
+                virt = virt || g_vmouse.held[key - 323] || g_vmouse.down_this_frame[key - 323];
+    pthread_mutex_unlock(&g_vmouse_lock);
+    return (virt || orig) ? 1 : 0;
+}
+
+static uint8_t vkey_get_down_int(int32_t key)
+{
+    uint8_t orig = g_orig_get_key_down_int ? (g_orig_get_key_down_int(key) ? 1 : 0) : 0;
+    if (key <= 0 || key >= VKEY_MAX)
+        return orig;
+    pthread_mutex_lock(&g_vmouse_lock);
+    vmouse_advance_frame_locked();
+    bool virt = g_vmouse.key_down_frame[key];
+    if (key >= 323 && key <= 325)
+        virt = virt || g_vmouse.down_this_frame[key - 323];
+    pthread_mutex_unlock(&g_vmouse_lock);
+    return (virt || orig) ? 1 : 0;
+}
+
+static uint8_t vkey_get_up_int(int32_t key)
+{
+    uint8_t orig = g_orig_get_key_up_int ? (g_orig_get_key_up_int(key) ? 1 : 0) : 0;
+    if (key <= 0 || key >= VKEY_MAX)
+        return orig;
+    pthread_mutex_lock(&g_vmouse_lock);
+    vmouse_advance_frame_locked();
+    bool virt = g_vmouse.key_up_frame[key];
+    if (key >= 323 && key <= 325)
+        virt = virt || g_vmouse.up_this_frame[key - 323];
+    pthread_mutex_unlock(&g_vmouse_lock);
+    return (virt || orig) ? 1 : 0;
+}
+
+static int32_t mono_str_to_keycode(void* mono_str)
+{
+    if (!mono_str || !p_mono_string_to_utf8 || !p_mono_free) return 0;
+    char* utf8 = p_mono_string_to_utf8(mono_str);
+    if (!utf8) return 0;
+    int32_t code = unity_key_name_to_code(utf8);
+    p_mono_free(utf8);
+    return code;
+}
+
+static uint8_t vkey_get_str(void* mono_str)
+{
+    uint8_t orig = g_orig_get_key_str ? (g_orig_get_key_str(mono_str) ? 1 : 0) : 0;
+    if (orig) return 1;
+    int32_t code = mono_str_to_keycode(mono_str);
+    if (code <= 0 || code >= VKEY_MAX) return 0;
+    pthread_mutex_lock(&g_vmouse_lock);
+    vmouse_advance_frame_locked();
+    bool virt = g_vmouse.key_held[code] || g_vmouse.key_down_frame[code];
+    pthread_mutex_unlock(&g_vmouse_lock);
+    return virt ? 1 : 0;
+}
+
+static uint8_t vkey_get_down_str(void* mono_str)
+{
+    uint8_t orig = g_orig_get_key_down_str ? (g_orig_get_key_down_str(mono_str) ? 1 : 0) : 0;
+    if (orig) return 1;
+    int32_t code = mono_str_to_keycode(mono_str);
+    if (code <= 0 || code >= VKEY_MAX) return 0;
+    pthread_mutex_lock(&g_vmouse_lock);
+    vmouse_advance_frame_locked();
+    bool virt = g_vmouse.key_down_frame[code];
+    pthread_mutex_unlock(&g_vmouse_lock);
+    return virt ? 1 : 0;
+}
+
+static uint8_t vkey_get_up_str(void* mono_str)
+{
+    uint8_t orig = g_orig_get_key_up_str ? (g_orig_get_key_up_str(mono_str) ? 1 : 0) : 0;
+    if (orig) return 1;
+    int32_t code = mono_str_to_keycode(mono_str);
+    if (code <= 0 || code >= VKEY_MAX) return 0;
+    pthread_mutex_lock(&g_vmouse_lock);
+    vmouse_advance_frame_locked();
+    bool virt = g_vmouse.key_up_frame[code];
+    pthread_mutex_unlock(&g_vmouse_lock);
+    return virt ? 1 : 0;
+}
+
+static uint8_t vkey_get_any_key(void)
+{
+    uint8_t orig = g_orig_get_any_key ? (g_orig_get_any_key() ? 1 : 0) : 0;
+    pthread_mutex_lock(&g_vmouse_lock);
+    vmouse_advance_frame_locked();
+    bool virt = g_vmouse.key_held_count > 0 || g_vmouse.any_key_down_frame;
+    for (int b = 0; b < VMOUSE_BUTTONS && !virt; b++)
+        virt = g_vmouse.held[b] || g_vmouse.down_this_frame[b];
+    pthread_mutex_unlock(&g_vmouse_lock);
+    return (virt || orig) ? 1 : 0;
+}
+
+static uint8_t vkey_get_any_key_down(void)
+{
+    uint8_t orig = g_orig_get_any_key_down ? (g_orig_get_any_key_down() ? 1 : 0) : 0;
+    pthread_mutex_lock(&g_vmouse_lock);
+    vmouse_advance_frame_locked();
+    bool virt = g_vmouse.any_key_down_frame;
+    for (int b = 0; b < VMOUSE_BUTTONS && !virt; b++)
+        virt = g_vmouse.down_this_frame[b];
+    pthread_mutex_unlock(&g_vmouse_lock);
+    return (virt || orig) ? 1 : 0;
+}
+
+static void* vkey_get_input_string(void)
+{
+    void* orig = g_orig_get_input_string ? g_orig_get_input_string() : NULL;
+    char buf[VKEY_STR_CAP];
+    unsigned len = 0;
+    pthread_mutex_lock(&g_vmouse_lock);
+    vmouse_advance_frame_locked();
+    len = g_vmouse.input_str_frame_len;
+    if (len > 0)
+        memcpy(buf, g_vmouse.input_str_frame, len + 1);
+    pthread_mutex_unlock(&g_vmouse_lock);
+
+    if (len == 0 || !p_mono_string_new_wrapper)
+        return orig;
+    if (!orig || !p_mono_string_length || p_mono_string_length(orig) == 0)
+        return p_mono_string_new_wrapper(buf);
+    return orig;
 }
 
 const void* il2mono_mouse_override_icall(const char* name, const void* method)
@@ -584,6 +984,60 @@ const void* il2mono_mouse_override_icall(const char* name, const void* method)
         LOGI("icall override: %s -> virtual mouse", name);
         return (const void*)vmouse_get_button_up;
     }
+    if (!strcmp(name, "UnityEngine.Input::GetKeyInt"))
+    {
+        g_orig_get_key_int = (GetKeyIntFn)method;
+        LOGI("icall override: %s -> virtual keyboard", name);
+        return (const void*)vkey_get_int;
+    }
+    if (!strcmp(name, "UnityEngine.Input::GetKeyDownInt"))
+    {
+        g_orig_get_key_down_int = (GetKeyIntFn)method;
+        LOGI("icall override: %s -> virtual keyboard", name);
+        return (const void*)vkey_get_down_int;
+    }
+    if (!strcmp(name, "UnityEngine.Input::GetKeyUpInt"))
+    {
+        g_orig_get_key_up_int = (GetKeyIntFn)method;
+        LOGI("icall override: %s -> virtual keyboard", name);
+        return (const void*)vkey_get_up_int;
+    }
+    if (!strcmp(name, "UnityEngine.Input::GetKeyString"))
+    {
+        g_orig_get_key_str = (GetKeyStringFn)method;
+        LOGI("icall override: %s -> virtual keyboard", name);
+        return (const void*)vkey_get_str;
+    }
+    if (!strcmp(name, "UnityEngine.Input::GetKeyDownString"))
+    {
+        g_orig_get_key_down_str = (GetKeyStringFn)method;
+        LOGI("icall override: %s -> virtual keyboard", name);
+        return (const void*)vkey_get_down_str;
+    }
+    if (!strcmp(name, "UnityEngine.Input::GetKeyUpString"))
+    {
+        g_orig_get_key_up_str = (GetKeyStringFn)method;
+        LOGI("icall override: %s -> virtual keyboard", name);
+        return (const void*)vkey_get_up_str;
+    }
+    if (!strcmp(name, "UnityEngine.Input::get_anyKey"))
+    {
+        g_orig_get_any_key = (GetAnyKeyFn)method;
+        LOGI("icall override: %s -> virtual keyboard", name);
+        return (const void*)vkey_get_any_key;
+    }
+    if (!strcmp(name, "UnityEngine.Input::get_anyKeyDown"))
+    {
+        g_orig_get_any_key_down = (GetAnyKeyFn)method;
+        LOGI("icall override: %s -> virtual keyboard", name);
+        return (const void*)vkey_get_any_key_down;
+    }
+    if (!strcmp(name, "UnityEngine.Input::get_inputString"))
+    {
+        g_orig_get_input_string = (GetInputStringFn)method;
+        LOGI("icall override: %s -> virtual keyboard", name);
+        return (const void*)vkey_get_input_string;
+    }
     return method;
 }
 
@@ -624,5 +1078,38 @@ IL2MONO_API void JNICALL Java_com_elindroid_nativeunity_NativeTouchOverlay_nativ
     g_vmouse.ny = clamp01(ny);
     g_vmouse.scroll_x += sx;
     g_vmouse.scroll_y += sy;
+    pthread_mutex_unlock(&g_vmouse_lock);
+}
+
+IL2MONO_API void JNICALL Java_com_elindroid_nativeunity_NativeTouchOverlay_nativeKey(
+    JNIEnv* env, jclass cls, jint unityKeyCode, jboolean down)
+{
+    if (unityKeyCode <= 0 || unityKeyCode >= VKEY_MAX) return;
+    pthread_mutex_lock(&g_vmouse_lock);
+    g_vmouse.touch_active = true;
+    vkey_push_edge_locked((int32_t)unityKeyCode, down != 0);
+    if (down)
+    {
+        bool shifted = g_vmouse.key_held[304] || g_vmouse.key_held[303];
+        char ch = keycode_to_input_char((int32_t)unityKeyCode, shifted);
+        if (ch) vkey_push_input_char_locked(ch);
+    }
+    pthread_mutex_unlock(&g_vmouse_lock);
+}
+
+IL2MONO_API void JNICALL Java_com_elindroid_nativeunity_NativeTouchOverlay_nativeReleaseAllKeys(
+    JNIEnv* env, jclass cls)
+{
+    pthread_mutex_lock(&g_vmouse_lock);
+    for (int k = 1; k < VKEY_MAX; k++)
+    {
+        if (g_vmouse.key_held[k])
+            vkey_push_edge_locked(k, false);
+    }
+    for (int b = 0; b < VMOUSE_BUTTONS; b++)
+    {
+        if (g_vmouse.held[b])
+            vmouse_push_edge_locked(b, false);
+    }
     pthread_mutex_unlock(&g_vmouse_lock);
 }

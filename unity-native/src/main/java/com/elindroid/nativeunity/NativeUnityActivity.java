@@ -52,6 +52,8 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
     // The overlay; a physical keyboard's and gamepad's events are offered to it first
     // (View.OnKeyListener / OnGenericMotionListener).
     private View overlay;
+    private NativeControlsOverlay controlsOverlay;
+    private NativeControlsEditor controlsEditor;
 
     private static NativeUnityActivity current;
     private final Handler bootDiagnostics = new Handler(Looper.getMainLooper());
@@ -101,6 +103,12 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
         if (overlay != null) {
             root.addView(overlay, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            if (overlay instanceof NativeTouchOverlay) {
+                controlsOverlay = new NativeControlsOverlay(this, (NativeTouchOverlay) overlay);
+                root.addView(controlsOverlay, new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                controlsEditor = new NativeControlsEditor(this, root, controlsOverlay);
+            }
         }
         keepScreenOn();
         hideSystemBars();   // after setContentView: the decor view / insets controller now exist
@@ -328,12 +336,26 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
 
     @Override protected void onDestroy() {
         bootDiagnostics.removeCallbacksAndMessages(null);
+        if (controlsOverlay != null) controlsOverlay.releaseAll();
         mUnityPlayer.destroy();
         super.onDestroy();
     }
 
-    @Override protected void onPause() { super.onPause(); mUnityPlayer.pause(); }
+    @Override protected void onPause() {
+        if (controlsOverlay != null) controlsOverlay.releaseAll();
+        super.onPause();
+        mUnityPlayer.pause();
+    }
+
     @Override protected void onResume() { super.onResume(); mUnityPlayer.resume(); }
+
+    @Override public void onBackPressed() {
+        if (controlsEditor != null && controlsEditor.isEditing()) {
+            controlsEditor.exit();
+            return;
+        }
+        super.onBackPressed();
+    }
 
     @Override public void onLowMemory() {
         super.onLowMemory();

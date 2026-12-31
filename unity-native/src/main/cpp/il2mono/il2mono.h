@@ -165,6 +165,10 @@ bool il2mono_find_assembly(const char* file_name, char* out, size_t out_size);
 // called right after the domain is up.
 void il2mono_register_input_icalls(void);
 
+// Direct virtual mouse overrides for Unity's legacy Input module (pad.c), wired via override_icall
+// in api_init.c so touch events reach UGUI StandaloneInputModule without relying on nativeInjectEvent.
+const void* il2mono_mouse_override_icall(const char* name, const void* method);
+
 // Registers the Mono dl fallback that serves System.Native with /system/build.prop hidden (bepinex.c);
 // called before the root domain is created.
 void il2mono_install_native_fallback(void);

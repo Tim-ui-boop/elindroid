@@ -5,7 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
+import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -13,27 +13,54 @@ import android.view.MotionEvent;
 import android.view.View;
 
 /**
- * Winlator-style touch-to-mouse overlay for the native Unity player.
+ * Simple direct touch-to-mouse overlay for the native Unity player.
  *
- * Elin uses Unity's legacy mouse API (Input.GetMouseButton*, Input.mousePosition, StandaloneInputModule),
- * not Input.GetTouch(). Unity's Android player translates SOURCE_MOUSE events into real mouse position
- * and button state, so this overlay converts touch gestures into SOURCE_MOUSE events injected into
- * NativeUnityActivity.injectInputEvent():
+ * Elin uses Unity's legacy mouse API (Input.mousePosition, Input.GetMouseButton*,
+ * StandaloneInputModule), not Android touch events. Instead of injecting synthetic SOURCE_MOUSE
+ * MotionEvents through UnityPlayer.injectEvent(), this overlay sends normalized [0..1] player
+ * coordinates and button edges over JNI directly to il2mono (pad.c), which overrides Unity's
+ * legacy Input icalls and scales coordinates by Screen.width / Screen.height.
  *
- *   - Tap:          move cursor to tap + left click
- *   - Drag:         move cursor while left button is held (drag & drop / map scroll)
+ * Gestures:
+ *   - Tap:          move cursor + left click
+ *   - Drag:         left-click drag (drag items / pan)
  *   - Long press:   move cursor + right click (context menu / cancel)
  *   - Two-finger:   move cursor without clicking (hover / tooltips)
  *   - Pinch:        mouse wheel scroll up/down (zoom)
- *
- * Works in absolute (direct tap) mode by default, matching Winlator's direct mouse mode.
- * Coordinates are mapped into the player view's own bounds (so boxed aspect ratios work cleanly).
  */
 public class NativeTouchOverlay extends View implements View.OnKeyListener, View.OnGenericMotionListener {
+    private static final String TAG = "NativeTouch";
     private static final int LONG_PRESS_MS = 500;
     private static final float MOVE_SLOP_DP = 8f;
     private static final float PINCH_STEP_DP = 24f;
-    private static final int CLICK_HOLD_MS = 35;
+    private static final int CLICK_HOLD_MS = 40;
+
+    private static final int BTN_LEFT = 0;
+    private static final int BTN_RIGHT = 1;
+    private static final int BTN_MIDDLE = 2;
+
+    private static boolean nativeReady;
+    private static boolean nativeFailed;
+
+    private static native void nativeMouseMove(float nx, float ny);
+    private static native void nativeMouseButton(int button, boolean down, float nx, float ny);
+    private static native void nativeMouseScroll(float sx, float sy, float nx, float ny);
+
+    private static boolean ensureNative() {
+        if (nativeReady) return true;
+        if (nativeFailed) return false;
+        try {
+            // libil2cpp.so is already loaded by UnityPlayer before touches arrive; this binds JNI.
+            System.loadLibrary("il2cpp");
+            nativeReady = true;
+            Log.i(TAG, "virtual mouse JNI bound (libil2cpp)");
+            return true;
+        } catch (Throwable t) {
+            nativeFailed = true;
+            Log.e(TAG, "failed to bind virtual mouse JNI", t);
+            return false;
+        }
+    }
 
     private final NativeUnityActivity host;
     private final float density;
@@ -45,16 +72,15 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
     private float downX, downY;
     private float cursorX = -1f, cursorY = -1f;
     private boolean moved, longPressed, dragging, twoFinger;
-    private boolean leftDown;
+    private boolean loggedSizes;
     private float pinchDist;
-    private long mouseDownTime;
-    private boolean hovered;
+    private int lastHardwareButtons;
 
     private final Runnable longPressRunnable = () -> {
         if (activePointerId >= 0 && !moved && !twoFinger && !dragging) {
             longPressed = true;
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-            sendMouseClick(downX, downY, MotionEvent.BUTTON_SECONDARY);
+            sendClick(downX, downY, BTN_RIGHT, "long-press");
         }
     };
 
@@ -71,6 +97,7 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
         cursorStroke.setColor(0xCC000000);
         cursorStroke.setStyle(Paint.Style.STROKE);
         cursorStroke.setStrokeWidth(Math.max(1.5f, 1.5f * density));
+        Log.i(TAG, "overlay created (density=" + density + ")");
     }
 
     @Override
@@ -86,16 +113,11 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (host == null) return false;
-        // Pass through genuine hardware mouse/stylus events with minimal interference
+        logSizesOnce();
+
+        // Hardware mouse/stylus events also feed the virtual mouse so Screen scaling matches.
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
-            float[] p = toPlayerCoords(event.getX(), event.getY());
-            cursorX = event.getX();
-            cursorY = event.getY();
-            invalidate();
-            MotionEvent copy = MotionEvent.obtain(event);
-            copy.setLocation(p[0], p[1]);
-            host.injectInputEvent(copy);
-            copy.recycle();
+            handleHardwareMouse(event);
             return true;
         }
 
@@ -112,7 +134,7 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
                 dragging = false;
                 twoFinger = false;
                 invalidate();
-                sendMouseMove(downX, downY, 0);
+                sendMove(downX, downY);
                 handler.removeCallbacks(longPressRunnable);
                 handler.postDelayed(longPressRunnable, LONG_PRESS_MS);
                 return true;
@@ -122,10 +144,8 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
                 if (event.getPointerCount() == 2) {
                     handler.removeCallbacks(longPressRunnable);
                     if (dragging) {
-                        sendMouseButton(cursorX, cursorY, MotionEvent.ACTION_UP,
-                                MotionEvent.BUTTON_PRIMARY, 0);
+                        sendButton(cursorX, cursorY, BTN_LEFT, false, "drag-cancel-2f");
                         dragging = false;
-                        leftDown = false;
                     }
                     twoFinger = true;
                     moved = true;
@@ -137,23 +157,18 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
             case MotionEvent.ACTION_MOVE: {
                 if (twoFinger && event.getPointerCount() >= 2) {
                     float d = distance(event);
+                    float cx = (event.getX(0) + event.getX(1)) * 0.5f;
+                    float cy = (event.getY(0) + event.getY(1)) * 0.5f;
+                    cursorX = cx;
+                    cursorY = cy;
+                    invalidate();
                     float step = PINCH_STEP_DP * density;
                     if (Math.abs(d - pinchDist) >= step) {
                         float vscroll = d > pinchDist ? 1f : -1f;
                         pinchDist = d;
-                        float cx = (event.getX(0) + event.getX(1)) * 0.5f;
-                        float cy = (event.getY(0) + event.getY(1)) * 0.5f;
-                        cursorX = cx;
-                        cursorY = cy;
-                        invalidate();
-                        sendMouseScroll(cx, cy, vscroll);
+                        sendScroll(cx, cy, vscroll);
                     } else {
-                        float cx = (event.getX(0) + event.getX(1)) * 0.5f;
-                        float cy = (event.getY(0) + event.getY(1)) * 0.5f;
-                        cursorX = cx;
-                        cursorY = cy;
-                        invalidate();
-                        sendMouseMove(cx, cy, 0);
+                        sendMove(cx, cy);
                     }
                     return true;
                 }
@@ -172,11 +187,9 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
                 if (moved && !longPressed) {
                     if (!dragging) {
                         dragging = true;
-                        leftDown = true;
-                        sendMouseButton(downX, downY, MotionEvent.ACTION_DOWN,
-                                MotionEvent.BUTTON_PRIMARY, MotionEvent.BUTTON_PRIMARY);
+                        sendButton(downX, downY, BTN_LEFT, true, "drag-start");
                     }
-                    sendMouseMove(x, y, leftDown ? MotionEvent.BUTTON_PRIMARY : 0);
+                    sendMove(x, y);
                 }
                 return true;
             }
@@ -201,15 +214,11 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
                 cursorY = y;
                 invalidate();
                 if (dragging) {
-                    sendMouseMove(x, y, MotionEvent.BUTTON_PRIMARY);
-                    sendMouseButton(x, y, MotionEvent.ACTION_UP,
-                            MotionEvent.BUTTON_PRIMARY, 0);
+                    sendMove(x, y);
+                    sendButton(x, y, BTN_LEFT, false, "drag-end");
                     dragging = false;
-                    leftDown = false;
                 } else if (!moved && !longPressed && !twoFinger) {
-                    // Use the lift position so slightly imprecise taps still land cleanly;
-                    // fallback to downX/downY if the pointer vanished.
-                    sendMouseClick(downX, downY, MotionEvent.BUTTON_PRIMARY);
+                    sendClick(downX, downY, BTN_LEFT, "tap");
                 }
                 activePointerId = -1;
                 twoFinger = false;
@@ -218,12 +227,10 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
 
             case MotionEvent.ACTION_CANCEL: {
                 handler.removeCallbacks(longPressRunnable);
-                if (dragging || leftDown) {
-                    sendMouseButton(cursorX, cursorY, MotionEvent.ACTION_UP,
-                            MotionEvent.BUTTON_PRIMARY, 0);
+                if (dragging) {
+                    sendButton(cursorX, cursorY, BTN_LEFT, false, "cancel");
                 }
                 dragging = false;
-                leftDown = false;
                 twoFinger = false;
                 activePointerId = -1;
                 return true;
@@ -242,17 +249,43 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
     public boolean onGenericMotion(View v, MotionEvent event) {
         if (host == null) return false;
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
-            float[] p = toPlayerCoords(event.getX(), event.getY());
-            cursorX = event.getX();
-            cursorY = event.getY();
-            invalidate();
-            MotionEvent copy = MotionEvent.obtain(event);
-            copy.setLocation(p[0], p[1]);
-            boolean handled = host.injectInputEvent(copy);
-            copy.recycle();
-            return handled;
+            logSizesOnce();
+            handleHardwareMouse(event);
+            return true;
         }
         return false;
+    }
+
+    private void handleHardwareMouse(MotionEvent event) {
+        float x = event.getX();
+        float y = event.getY();
+        cursorX = x;
+        cursorY = y;
+        invalidate();
+
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_SCROLL) {
+            float v = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+            if (v != 0f) sendScroll(x, y, v);
+            return;
+        }
+
+        int buttons = event.getButtonState();
+        int changed = buttons ^ lastHardwareButtons;
+        lastHardwareButtons = buttons;
+        if (changed == 0) {
+            sendMove(x, y);
+            return;
+        }
+        if ((changed & MotionEvent.BUTTON_PRIMARY) != 0) {
+            sendButton(x, y, BTN_LEFT, (buttons & MotionEvent.BUTTON_PRIMARY) != 0, "hw-mouse");
+        }
+        if ((changed & MotionEvent.BUTTON_SECONDARY) != 0) {
+            sendButton(x, y, BTN_RIGHT, (buttons & MotionEvent.BUTTON_SECONDARY) != 0, "hw-mouse");
+        }
+        if ((changed & MotionEvent.BUTTON_TERTIARY) != 0) {
+            sendButton(x, y, BTN_MIDDLE, (buttons & MotionEvent.BUTTON_TERTIARY) != 0, "hw-mouse");
+        }
     }
 
     @Override
@@ -261,118 +294,77 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
         super.onDetachedFromWindow();
     }
 
-    /** Convert overlay view coords to the underlying UnityPlayer view coords (handles boxed aspect). */
-    private float[] toPlayerCoords(float ox, float oy) {
+    private void logSizesOnce() {
+        if (loggedSizes) return;
+        loggedSizes = true;
         View player = host != null ? host.mUnityPlayer : null;
-        if (player == null || player.getWidth() <= 0 || player.getHeight() <= 0) {
-            return new float[] { ox, oy };
+        int pw = player != null ? player.getWidth() : -1;
+        int ph = player != null ? player.getHeight() : -1;
+        Log.i(TAG, "sizes: overlay=" + getWidth() + "x" + getHeight() + " player=" + pw + "x" + ph);
+    }
+
+    /** Convert overlay view coords to normalized [0..1] player coords (top-left origin). */
+    private float[] toNormalized(float ox, float oy) {
+        View player = host != null ? host.mUnityPlayer : null;
+        float w = (player != null && player.getWidth() > 0) ? player.getWidth() : getWidth();
+        float h = (player != null && player.getHeight() > 0) ? player.getHeight() : getHeight();
+        if (w <= 0f || h <= 0f) return new float[] { 0.5f, 0.5f };
+
+        float px = ox;
+        float py = oy;
+        if (player != null && player.getWidth() > 0 && player.getHeight() > 0) {
+            int[] oLoc = new int[2];
+            int[] pLoc = new int[2];
+            getLocationOnScreen(oLoc);
+            player.getLocationOnScreen(pLoc);
+            px = ox + oLoc[0] - pLoc[0];
+            py = oy + oLoc[1] - pLoc[1];
         }
-        int[] oLoc = new int[2];
-        int[] pLoc = new int[2];
-        getLocationOnScreen(oLoc);
-        player.getLocationOnScreen(pLoc);
-        float px = ox + oLoc[0] - pLoc[0];
-        float py = oy + oLoc[1] - pLoc[1];
-        px = Math.max(0f, Math.min(px, player.getWidth() - 1));
-        py = Math.max(0f, Math.min(py, player.getHeight() - 1));
-        return new float[] { px, py };
+        float nx = Math.max(0f, Math.min(px / w, 1f));
+        float ny = Math.max(0f, Math.min(py / h, 1f));
+        return new float[] { nx, ny };
     }
 
-    private void sendMouseClick(float ox, float oy, int button) {
-        // Send a hover move before the click so StandaloneInputModule updates pointerEnter.
-        // Only send the button press right after if the user didn't start dragging or long-pressing.
-        sendMouseMove(ox, oy, 0);
-        // Short hold so Unity's per-frame legacy Input.GetMouseButtonDown/Up always catches both edges.
-        sendMouseButton(ox, oy, MotionEvent.ACTION_DOWN, button, button);
-        handler.postDelayed(() -> sendMouseButton(ox, oy, MotionEvent.ACTION_UP, button, 0), CLICK_HOLD_MS);
+    private void sendMove(float ox, float oy) {
+        if (!ensureNative()) return;
+        float[] n = toNormalized(ox, oy);
+        nativeMouseMove(n[0], n[1]);
     }
 
-    private void sendMouseMove(float ox, float oy, int buttonState) {
-        long now = SystemClock.uptimeMillis();
-        if (!hovered && buttonState == 0) {
-            dispatchMouse(now, now, MotionEvent.ACTION_HOVER_ENTER, ox, oy, 0, 0, 0f);
-            hovered = true;
-        }
-        int action = buttonState != 0 ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_HOVER_MOVE;
-        long down = buttonState != 0 ? mouseDownTime : now;
-        dispatchMouse(down, now, action, ox, oy, 0, buttonState, 0f);
+    private void sendButton(float ox, float oy, int button, boolean down, String reason) {
+        if (!ensureNative()) return;
+        float[] n = toNormalized(ox, oy);
+        Log.i(TAG, reason + " btn=" + button + (down ? " DOWN" : " UP")
+                + " raw=(" + Math.round(ox) + "," + Math.round(oy) + ")"
+                + " norm=(" + format3(n[0]) + "," + format3(n[1]) + ")");
+        nativeMouseButton(button, down, n[0], n[1]);
     }
 
-    private void sendMouseButton(float ox, float oy, int touchAction, int actionButton, int newButtonState) {
-        long now = SystemClock.uptimeMillis();
-        if (touchAction == MotionEvent.ACTION_DOWN) {
-            mouseDownTime = now;
-            // Unity 2021.3's Android input handler maps SOURCE_MOUSE ACTION_DOWN/UP to button 0
-            // (left click) and ACTION_BUTTON_PRESS/RELEASE with actionButton for secondary/middle.
-            if (actionButton == MotionEvent.BUTTON_PRIMARY) {
-                dispatchMouse(mouseDownTime, now, MotionEvent.ACTION_DOWN, ox, oy, actionButton, newButtonState, 0f);
-            } else {
-                // Send both DOWN (for native engines that track pressed buttons off pointer down)
-                // and BUTTON_PRESS (for Android 23+ generic mouse handlers) with secondary buttonState.
-                dispatchMouse(mouseDownTime, now, MotionEvent.ACTION_DOWN, ox, oy, actionButton, newButtonState, 0f);
-                dispatchMouse(mouseDownTime, now, MotionEvent.ACTION_BUTTON_PRESS, ox, oy, actionButton, newButtonState, 0f);
+    private void sendClick(float ox, float oy, int button, String reason) {
+        if (!ensureNative()) return;
+        float[] n = toNormalized(ox, oy);
+        Log.i(TAG, reason + " click btn=" + button
+                + " raw=(" + Math.round(ox) + "," + Math.round(oy) + ")"
+                + " norm=(" + format3(n[0]) + "," + format3(n[1]) + ")");
+        nativeMouseMove(n[0], n[1]);
+        nativeMouseButton(button, true, n[0], n[1]);
+        final float fnx = n[0], fny = n[1];
+        handler.postDelayed(() -> {
+            if (ensureNative()) {
+                nativeMouseButton(button, false, fnx, fny);
             }
-        } else {
-            if (actionButton == MotionEvent.BUTTON_PRIMARY) {
-                dispatchMouse(mouseDownTime, now, MotionEvent.ACTION_UP, ox, oy, actionButton, newButtonState, 0f);
-            } else {
-                dispatchMouse(mouseDownTime, now, MotionEvent.ACTION_BUTTON_RELEASE, ox, oy, actionButton, newButtonState, 0f);
-                dispatchMouse(mouseDownTime, now, MotionEvent.ACTION_UP, ox, oy, actionButton, newButtonState, 0f);
-            }
-            dispatchMouse(now, now, MotionEvent.ACTION_HOVER_MOVE, ox, oy, 0, newButtonState, 0f);
-        }
+        }, CLICK_HOLD_MS);
     }
 
-    private void sendMouseScroll(float ox, float oy, float vscroll) {
-        long now = SystemClock.uptimeMillis();
-        dispatchMouse(now, now, MotionEvent.ACTION_SCROLL, ox, oy, 0, 0, vscroll);
+    private void sendScroll(float ox, float oy, float vscroll) {
+        if (!ensureNative()) return;
+        float[] n = toNormalized(ox, oy);
+        Log.i(TAG, "scroll v=" + vscroll + " norm=(" + format3(n[0]) + "," + format3(n[1]) + ")");
+        nativeMouseScroll(0f, vscroll, n[0], n[1]);
     }
 
-    private void dispatchMouse(long downTime, long eventTime, int action, float ox, float oy,
-                               int actionButton, int buttonState, float vscroll) {
-        float[] p = toPlayerCoords(ox, oy);
-        MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[1];
-        props[0] = new MotionEvent.PointerProperties();
-        props[0].id = 0;
-        props[0].toolType = MotionEvent.TOOL_TYPE_MOUSE;
-
-        MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[1];
-        coords[0] = new MotionEvent.PointerCoords();
-        coords[0].x = p[0];
-        coords[0].y = p[1];
-        coords[0].pressure = (buttonState != 0) ? 1f : 0f;
-        coords[0].size = 1f;
-        if (action == MotionEvent.ACTION_SCROLL) {
-            coords[0].setAxisValue(MotionEvent.AXIS_VSCROLL, vscroll);
-        }
-
-        MotionEvent ev = MotionEvent.obtain(
-                downTime,
-                eventTime,
-                action,
-                1,
-                props,
-                coords,
-                0,
-                buttonState,
-                1f,
-                1f,
-                0,
-                0,
-                InputDevice.SOURCE_MOUSE,
-                0
-        );
-        if (android.os.Build.VERSION.SDK_INT >= 23 && actionButton != 0
-                && (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE)) {
-            try {
-                java.lang.reflect.Method m = MotionEvent.class.getMethod("setActionButton", int.class);
-                m.invoke(ev, actionButton);
-            } catch (Throwable ignored) {
-                // On Android 23+ this always succeeds; fallback still carries buttonState.
-            }
-        }
-        host.injectInputEvent(ev);
-        ev.recycle();
+    private static String format3(float v) {
+        return String.valueOf(Math.round(v * 1000f) / 1000f);
     }
 
     private static float distance(MotionEvent event) {

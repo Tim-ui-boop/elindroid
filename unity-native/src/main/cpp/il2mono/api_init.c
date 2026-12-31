@@ -471,7 +471,7 @@ static const void* override_icall(const char* name, const void* method)
         LOGI("icall override: %s", name);
         return (const void*)data_path_string_override;
     }
-    return method;
+    return il2mono_mouse_override_icall(name, method);
 }
 
 IL2MONO_API void il2cpp_add_internal_call(const char* name, const void* method)

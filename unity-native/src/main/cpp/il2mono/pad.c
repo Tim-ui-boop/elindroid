@@ -300,3 +300,329 @@ IL2MONO_API jint JNICALL Java_com_stormdroid_game_NativeInput_nativeGetCursorSta
     int32_t visible = atomic_load_explicit(&g_game.cursor_visible, memory_order_relaxed);
     return (locked ? 1 : 0) | (visible ? 2 : 0);
 }
+
+// ------------------------------------------------------------------ direct virtual mouse (legacy Input)
+//
+// Elin uses Unity's legacy mouse API (UnityEngine.Input.mousePosition, GetMouseButton*, StandaloneInputModule)
+// rather than Input.GetTouch(). On Android, injecting synthetic SOURCE_MOUSE MotionEvents through
+// UnityPlayer.injectEvent() failed to register clicks reliably. Instead, we intercept the legacy Input
+// icalls directly and feed them from NativeTouchOverlay over JNI, scaled by Screen.width / Screen.height.
+//
+// Per-frame edge latching (keyed on Time.frameCount):
+//   - Press and release edges are queued into per-button FIFOs (so a quick tap between two slow frames
+//     still produces a distinct GetMouseButtonDown frame followed by a GetMouseButtonUp frame).
+//   - At most one edge transition per button is popped per Unity frame.
+//   - While a button's Down edge is active this frame, GetMouseButton(btn) also returns true so both
+//     edge-based (GetMouseButtonDown) and level-based (GetMouseButton) UI checks agree.
+
+#define VMOUSE_BUTTONS 3
+#define VMOUSE_QUEUE_CAP 32
+
+typedef struct { float x, y, z; } VMouseVec3;
+typedef struct { float x, y; } VMouseVec2;
+
+typedef int32_t (*GetFrameCountFn)(void);
+typedef int32_t (*GetScreenDimFn)(void);
+typedef uint8_t (*GetMousePresentFn)(void);
+typedef int32_t (*GetTouchCountFn)(void);
+typedef void (*GetMousePosInjectedFn)(VMouseVec3* out);
+typedef void (*GetMouseScrollInjectedFn)(VMouseVec2* out);
+typedef uint8_t (*GetMouseButtonFn)(int32_t button);
+
+static GetFrameCountFn g_orig_get_frame_count;
+static GetScreenDimFn g_orig_get_screen_width;
+static GetScreenDimFn g_orig_get_screen_height;
+static GetMousePresentFn g_orig_get_mouse_present;
+static GetTouchCountFn g_orig_get_touch_count;
+static GetMousePosInjectedFn g_orig_get_mouse_pos;
+static GetMouseScrollInjectedFn g_orig_get_mouse_scroll;
+static GetMouseButtonFn g_orig_get_mouse_button;
+static GetMouseButtonFn g_orig_get_mouse_button_down;
+static GetMouseButtonFn g_orig_get_mouse_button_up;
+
+typedef struct
+{
+    bool has_pos;
+    bool touch_active;          // set once NativeTouchOverlay sends any touch/mouse event
+    float nx, ny;               // normalized [0..1] in player view, top-left origin
+    float scroll_x, scroll_y;   // accumulated wheel delta waiting for the next frame
+    float frame_scroll_x, frame_scroll_y;
+    int32_t last_frame;
+    bool initialized_frame;
+    bool held[VMOUSE_BUTTONS];
+    bool down_this_frame[VMOUSE_BUTTONS];
+    bool up_this_frame[VMOUSE_BUTTONS];
+    uint8_t queue[VMOUSE_BUTTONS][VMOUSE_QUEUE_CAP]; // 1 = down, 0 = up
+    unsigned q_head[VMOUSE_BUTTONS];
+    unsigned q_count[VMOUSE_BUTTONS];
+    unsigned log_poll_count;
+    unsigned log_edge_count;
+} VMouseState;
+
+static VMouseState g_vmouse;
+static pthread_mutex_t g_vmouse_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static float clamp01(float v)
+{
+    if (!isfinite(v)) return 0.5f;
+    return v < 0.f ? 0.f : (v > 1.f ? 1.f : v);
+}
+
+// Called with g_vmouse_lock held. Advances latched per-frame edges when Time.frameCount changes.
+static void vmouse_advance_frame_locked(void)
+{
+    int32_t frame = g_orig_get_frame_count ? g_orig_get_frame_count() : 0;
+    if (g_vmouse.initialized_frame && frame == g_vmouse.last_frame)
+        return;
+
+    g_vmouse.initialized_frame = true;
+    g_vmouse.last_frame = frame;
+
+    g_vmouse.frame_scroll_x = g_vmouse.scroll_x;
+    g_vmouse.frame_scroll_y = g_vmouse.scroll_y;
+    g_vmouse.scroll_x = 0.f;
+    g_vmouse.scroll_y = 0.f;
+
+    for (int b = 0; b < VMOUSE_BUTTONS; b++)
+    {
+        g_vmouse.down_this_frame[b] = false;
+        g_vmouse.up_this_frame[b] = false;
+        if (g_vmouse.q_count[b] > 0)
+        {
+            uint8_t down = g_vmouse.queue[b][g_vmouse.q_head[b]];
+            g_vmouse.q_head[b] = (g_vmouse.q_head[b] + 1) % VMOUSE_QUEUE_CAP;
+            g_vmouse.q_count[b]--;
+            if (down)
+            {
+                g_vmouse.held[b] = true;
+                g_vmouse.down_this_frame[b] = true;
+            }
+            else
+            {
+                g_vmouse.held[b] = false;
+                g_vmouse.up_this_frame[b] = true;
+            }
+            if (g_vmouse.log_edge_count < 60)
+            {
+                g_vmouse.log_edge_count++;
+                LOGI("vmouse frame=%d btn=%d edge=%s norm=(%.3f,%.3f)",
+                     frame, b, down ? "DOWN" : "UP", g_vmouse.nx, g_vmouse.ny);
+            }
+        }
+    }
+}
+
+static void vmouse_push_edge_locked(int button, bool down)
+{
+    if (button < 0 || button >= VMOUSE_BUTTONS) return;
+    if (g_vmouse.q_count[button] >= VMOUSE_QUEUE_CAP)
+    {
+        // Drop oldest edge if overwhelmed so we never stall.
+        g_vmouse.q_head[button] = (g_vmouse.q_head[button] + 1) % VMOUSE_QUEUE_CAP;
+        g_vmouse.q_count[button]--;
+    }
+    unsigned tail = (g_vmouse.q_head[button] + g_vmouse.q_count[button]) % VMOUSE_QUEUE_CAP;
+    g_vmouse.queue[button][tail] = down ? 1 : 0;
+    g_vmouse.q_count[button]++;
+}
+
+static uint8_t vmouse_get_present(void)
+{
+    return 1;
+}
+
+static int32_t vmouse_get_touch_count(void)
+{
+    pthread_mutex_lock(&g_vmouse_lock);
+    bool active = g_vmouse.touch_active;
+    pthread_mutex_unlock(&g_vmouse_lock);
+    if (active)
+        return 0; // Keep UGUI StandaloneInputModule cleanly on the virtual mouse path.
+    return g_orig_get_touch_count ? g_orig_get_touch_count() : 0;
+}
+
+static void vmouse_get_position_injected(VMouseVec3* out)
+{
+    if (!out) return;
+    pthread_mutex_lock(&g_vmouse_lock);
+    vmouse_advance_frame_locked();
+    bool has_pos = g_vmouse.has_pos;
+    float nx = g_vmouse.nx;
+    float ny = g_vmouse.ny;
+    bool do_log = has_pos && g_vmouse.log_poll_count < 10;
+    if (do_log) g_vmouse.log_poll_count++;
+    pthread_mutex_unlock(&g_vmouse_lock);
+
+    if (!has_pos)
+    {
+        if (g_orig_get_mouse_pos)
+            g_orig_get_mouse_pos(out);
+        else
+            out->x = out->y = out->z = 0.f;
+        return;
+    }
+
+    int32_t w = g_orig_get_screen_width ? g_orig_get_screen_width() : 0;
+    int32_t h = g_orig_get_screen_height ? g_orig_get_screen_height() : 0;
+    if (w <= 0) w = il2mono_cfg.render_width > 0 ? il2mono_cfg.render_width : 1600;
+    if (h <= 0) h = il2mono_cfg.render_height > 0 ? il2mono_cfg.render_height : 720;
+
+    out->x = nx * (float)w;
+    // Unity Screen coordinates have origin at bottom-left; Android view coordinates are top-left.
+    out->y = (1.f - ny) * (float)h;
+    out->z = 0.f;
+
+    if (do_log)
+        LOGI("vmouse poll pos=(%.1f,%.1f) screen=%dx%d norm=(%.3f,%.3f)",
+             out->x, out->y, w, h, nx, ny);
+}
+
+static void vmouse_get_scroll_injected(VMouseVec2* out)
+{
+    if (!out) return;
+    pthread_mutex_lock(&g_vmouse_lock);
+    vmouse_advance_frame_locked();
+    float sx = g_vmouse.frame_scroll_x;
+    float sy = g_vmouse.frame_scroll_y;
+    pthread_mutex_unlock(&g_vmouse_lock);
+    out->x = sx;
+    out->y = sy;
+}
+
+static uint8_t vmouse_get_button(int32_t button)
+{
+    if (button < 0 || button >= VMOUSE_BUTTONS)
+        return g_orig_get_mouse_button ? (g_orig_get_mouse_button(button) ? 1 : 0) : 0;
+    pthread_mutex_lock(&g_vmouse_lock);
+    vmouse_advance_frame_locked();
+    uint8_t r = (g_vmouse.held[button] || g_vmouse.down_this_frame[button]) ? 1 : 0;
+    pthread_mutex_unlock(&g_vmouse_lock);
+    return r;
+}
+
+static uint8_t vmouse_get_button_down(int32_t button)
+{
+    if (button < 0 || button >= VMOUSE_BUTTONS)
+        return g_orig_get_mouse_button_down ? (g_orig_get_mouse_button_down(button) ? 1 : 0) : 0;
+    pthread_mutex_lock(&g_vmouse_lock);
+    vmouse_advance_frame_locked();
+    uint8_t r = g_vmouse.down_this_frame[button] ? 1 : 0;
+    pthread_mutex_unlock(&g_vmouse_lock);
+    return r;
+}
+
+static uint8_t vmouse_get_button_up(int32_t button)
+{
+    if (button < 0 || button >= VMOUSE_BUTTONS)
+        return g_orig_get_mouse_button_up ? (g_orig_get_mouse_button_up(button) ? 1 : 0) : 0;
+    pthread_mutex_lock(&g_vmouse_lock);
+    vmouse_advance_frame_locked();
+    uint8_t r = g_vmouse.up_this_frame[button] ? 1 : 0;
+    pthread_mutex_unlock(&g_vmouse_lock);
+    return r;
+}
+
+const void* il2mono_mouse_override_icall(const char* name, const void* method)
+{
+    if (!strcmp(name, "UnityEngine.Time::get_frameCount"))
+    {
+        g_orig_get_frame_count = (GetFrameCountFn)method;
+        LOGI("icall capture: %s", name);
+        return method;
+    }
+    if (!strcmp(name, "UnityEngine.Screen::get_width"))
+    {
+        g_orig_get_screen_width = (GetScreenDimFn)method;
+        LOGI("icall capture: %s", name);
+        return method;
+    }
+    if (!strcmp(name, "UnityEngine.Screen::get_height"))
+    {
+        g_orig_get_screen_height = (GetScreenDimFn)method;
+        LOGI("icall capture: %s", name);
+        return method;
+    }
+    if (!strcmp(name, "UnityEngine.Input::get_mousePresent"))
+    {
+        g_orig_get_mouse_present = (GetMousePresentFn)method;
+        LOGI("icall override: %s -> virtual mouse", name);
+        return (const void*)vmouse_get_present;
+    }
+    if (!strcmp(name, "UnityEngine.Input::get_touchCount"))
+    {
+        g_orig_get_touch_count = (GetTouchCountFn)method;
+        LOGI("icall override: %s -> 0 when virtual mouse active", name);
+        return (const void*)vmouse_get_touch_count;
+    }
+    if (!strcmp(name, "UnityEngine.Input::get_mousePosition_Injected"))
+    {
+        g_orig_get_mouse_pos = (GetMousePosInjectedFn)method;
+        LOGI("icall override: %s -> virtual mouse", name);
+        return (const void*)vmouse_get_position_injected;
+    }
+    if (!strcmp(name, "UnityEngine.Input::get_mouseScrollDelta_Injected"))
+    {
+        g_orig_get_mouse_scroll = (GetMouseScrollInjectedFn)method;
+        LOGI("icall override: %s -> virtual mouse", name);
+        return (const void*)vmouse_get_scroll_injected;
+    }
+    if (!strcmp(name, "UnityEngine.Input::GetMouseButton"))
+    {
+        g_orig_get_mouse_button = (GetMouseButtonFn)method;
+        LOGI("icall override: %s -> virtual mouse", name);
+        return (const void*)vmouse_get_button;
+    }
+    if (!strcmp(name, "UnityEngine.Input::GetMouseButtonDown"))
+    {
+        g_orig_get_mouse_button_down = (GetMouseButtonFn)method;
+        LOGI("icall override: %s -> virtual mouse", name);
+        return (const void*)vmouse_get_button_down;
+    }
+    if (!strcmp(name, "UnityEngine.Input::GetMouseButtonUp"))
+    {
+        g_orig_get_mouse_button_up = (GetMouseButtonFn)method;
+        LOGI("icall override: %s -> virtual mouse", name);
+        return (const void*)vmouse_get_button_up;
+    }
+    return method;
+}
+
+// ------------------------------------------------------------------ JNI (com.elindroid.nativeunity.NativeTouchOverlay)
+
+IL2MONO_API void JNICALL Java_com_elindroid_nativeunity_NativeTouchOverlay_nativeMouseMove(
+    JNIEnv* env, jclass cls, jfloat nx, jfloat ny)
+{
+    pthread_mutex_lock(&g_vmouse_lock);
+    g_vmouse.touch_active = true;
+    g_vmouse.has_pos = true;
+    g_vmouse.nx = clamp01(nx);
+    g_vmouse.ny = clamp01(ny);
+    pthread_mutex_unlock(&g_vmouse_lock);
+}
+
+IL2MONO_API void JNICALL Java_com_elindroid_nativeunity_NativeTouchOverlay_nativeMouseButton(
+    JNIEnv* env, jclass cls, jint button, jboolean down, jfloat nx, jfloat ny)
+{
+    if (button < 0 || button >= VMOUSE_BUTTONS) return;
+    pthread_mutex_lock(&g_vmouse_lock);
+    g_vmouse.touch_active = true;
+    g_vmouse.has_pos = true;
+    g_vmouse.nx = clamp01(nx);
+    g_vmouse.ny = clamp01(ny);
+    vmouse_push_edge_locked((int)button, down != 0);
+    pthread_mutex_unlock(&g_vmouse_lock);
+}
+
+IL2MONO_API void JNICALL Java_com_elindroid_nativeunity_NativeTouchOverlay_nativeMouseScroll(
+    JNIEnv* env, jclass cls, jfloat sx, jfloat sy, jfloat nx, jfloat ny)
+{
+    if (!isfinite(sx) || !isfinite(sy)) return;
+    pthread_mutex_lock(&g_vmouse_lock);
+    g_vmouse.touch_active = true;
+    g_vmouse.has_pos = true;
+    g_vmouse.nx = clamp01(nx);
+    g_vmouse.ny = clamp01(ny);
+    g_vmouse.scroll_x += sx;
+    g_vmouse.scroll_y += sy;
+    pthread_mutex_unlock(&g_vmouse_lock);
+}

@@ -57,3 +57,15 @@ target_link_options(vkdriverhook PRIVATE "-Wl,-z,global")
 # otherwise quits the game when the library is missing.
 add_library(steam_api64_stub SHARED steam_stub/steam_api64_stub.c)
 set_target_properties(steam_api64_stub PROPERTIES OUTPUT_NAME "steam_api64")
+
+# libFastNoiseSIMD_CLib.so: native ARM64 NEON build of Jordan Peck's FastNoiseSIMD (MIT license)
+# matching the 32 P/Invoke exports used by Elin's Plugins.NoiseSystem.dll for procedural map/field
+# generation (e.g. Wilds/ambush maps). Without this, NoiseLayer throws DllNotFoundException and
+# randomly generated fields can come out blank/sky-only.
+add_library(FastNoiseSIMD_CLib SHARED
+    fastnoise/FastNoiseSIMD.cpp
+    fastnoise/FastNoiseSIMD_neon.cpp
+    fastnoise/FastNoiseSIMD_CLib.cpp)
+target_compile_options(FastNoiseSIMD_CLib PRIVATE -O2 -fvisibility=hidden -fno-exceptions -fno-rtti -w)
+target_include_directories(FastNoiseSIMD_CLib PRIVATE fastnoise)
+target_link_libraries(FastNoiseSIMD_CLib log m)

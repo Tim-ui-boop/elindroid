@@ -57,7 +57,7 @@ public final class NativeControlsEditor implements NativeControlsOverlay.Listene
         hideShowBtn = makeChip(overlay.isOverlayVisible() ? "Pad: On" : "Pad: Off", v -> {
             boolean next = !overlay.isOverlayVisible();
             overlay.setOverlayVisible(next);
-            hideShowBtn.setText(next ? "Pad: On" : "Pad: Off");
+            ((Button) v).setText(next ? "Pad: On" : "Pad: Off");
         });
         Button editToggle = makeChip("Edit", v -> enter());
         cornerBar.addView(hideShowBtn);
@@ -101,7 +101,7 @@ public final class NativeControlsEditor implements NativeControlsOverlay.Listene
         snapBtn = makeBarBtn(snapLabel(), v -> {
             NativeControlsProfile p = overlay.getProfile();
             p.snapToGrid = !p.snapToGrid;
-            snapBtn.setText(snapLabel());
+            ((Button) v).setText(snapLabel());
             NativeControlsProfile.save(activity, p);
         });
         bar.addView(snapBtn);

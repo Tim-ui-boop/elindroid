@@ -101,7 +101,7 @@ fun SettingsScreen(
                 title = "Texture Detail",
                 subtitle = "Drops the top mipmap levels to save RAM and reduce heat.",
                 badge = "Native",
-                badgeTone = ChipTone.SUCCESS,
+                tone = ChipTone.SUCCESS,
             )
             SegmentedPills(
                 options = listOf(
@@ -122,7 +122,7 @@ fun SettingsScreen(
                 title = "Frame Rate Cap",
                 subtitle = "Sets Elin's targetFrameRate cap on Android (Unlimited = 120).",
                 badge = "Native",
-                badgeTone = ChipTone.SUCCESS,
+                tone = ChipTone.SUCCESS,
             )
             SegmentedPills(
                 options = listOf(
@@ -170,7 +170,7 @@ fun SettingsScreen(
                 title = "Driver Selection",
                 subtitle = "Choose the phone's built-in Adreno driver or an imported Turnip HAL package.",
                 badge = "Native",
-                badgeTone = ChipTone.SUCCESS,
+                tone = ChipTone.SUCCESS,
             )
             SegmentedPills(
                 options = listOf(
@@ -218,7 +218,7 @@ fun SettingsScreen(
                 title = "BC Texture Transcode",
                 subtitle = "Re-encodes PC BC textures to ETC2/EAC. Auto is recommended (Adreno 710 reads BC natively).",
                 badge = "Native",
-                badgeTone = ChipTone.SUCCESS,
+                tone = ChipTone.SUCCESS,
             )
             SegmentedPills(
                 options = listOf(

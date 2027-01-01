@@ -53,6 +53,7 @@ fun PlayScreen(
     state: LauncherUiState,
     onPickFolder: () -> Unit,
     onRequestStorage: () -> Unit,
+    onConvertShaders: () -> Unit,
     onPlay: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleOverlay: (Boolean) -> Unit,
@@ -131,9 +132,23 @@ fun PlayScreen(
 
         if (state.gamePath != null && !state.hasVulkanShaders) {
             WarningBanner(
-                text = "This folder still has PC (Direct3D 11) shaders. Convert them to Vulkan shaders before launching.",
-                isError = true,
+                text = "This folder still has PC (Direct3D 11) shaders. Tap Convert Shaders (or Play) to convert them on your phone — originals are backed up automatically.",
+                isError = false,
             )
+            OutlinedButton(
+                onClick = onConvertShaders,
+                enabled = !state.isBusy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = ElinColors.Surface,
+                    contentColor = ElinColors.AccentLight,
+                ),
+            ) {
+                Text(if (state.isBusy) "Converting…" else "Convert Shaders to Vulkan", fontWeight = FontWeight.SemiBold)
+            }
         }
 
         // Game Folder + Primary Play Action Card

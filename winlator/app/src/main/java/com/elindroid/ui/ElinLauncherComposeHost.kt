@@ -42,6 +42,7 @@ object ElinLauncherComposeHost {
                     onSelectBcMode = viewModel::setBcConvertMode,
                     onToggleBepInEx = viewModel::setBepInExEnabled,
                     onToggleDiag = viewModel::setDiagLogging,
+                    onConvertShaders = viewModel::convertShaders,
                     onRebuildCache = viewModel::rebuildDataCache,
                     onResetDefaults = viewModel::resetDefaults,
                 )

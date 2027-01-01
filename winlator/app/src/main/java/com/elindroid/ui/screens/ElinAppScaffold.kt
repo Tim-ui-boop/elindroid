@@ -73,6 +73,7 @@ fun ElinAppScaffold(
     onSelectBcMode: (String) -> Unit,
     onToggleBepInEx: (Boolean) -> Unit,
     onToggleDiag: (Boolean) -> Unit,
+    onConvertShaders: () -> Unit,
     onRebuildCache: () -> Unit,
     onResetDefaults: () -> Unit,
 ) {
@@ -185,6 +186,7 @@ fun ElinAppScaffold(
                         state = state,
                         onPickFolder = onPickFolder,
                         onRequestStorage = onRequestStorage,
+                        onConvertShaders = onConvertShaders,
                         onPlay = onPlay,
                         onOpenSettings = { onTabSelected(LauncherTab.SETTINGS) },
                         onToggleOverlay = onToggleOverlay,
@@ -203,6 +205,7 @@ fun ElinAppScaffold(
                         onToggleOverlay = onToggleOverlay,
                         onToggleBepInEx = onToggleBepInEx,
                         onToggleDiag = onToggleDiag,
+                        onConvertShaders = onConvertShaders,
                         onRebuildCache = onRebuildCache,
                         onResetDefaults = onResetDefaults,
                     )

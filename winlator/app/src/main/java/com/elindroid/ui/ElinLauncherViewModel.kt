@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.elindroid.nativeunity.NativeShaderConverter
 import com.elindroid.runtime.DriverManager
 import com.elindroid.runtime.ElinRuntime
 import com.elindroid.runtime.NativeLaunch
@@ -152,7 +153,11 @@ class ElinLauncherViewModel(app: Application) : AndroidViewModel(app) {
             val game = ElinRuntime.gameDir(ctx)
             val hasPerm = checkStoragePermission()
             val version = NativeLaunch.readGameVersion(game)
-            val hasVkShaders = NativeLaunch.hasVulkanShaders(game)
+            val hasVkShaders = if (NativeShaderConverter.isAvailable()) {
+                NativeShaderConverter.hasVulkanShaders(game) || NativeLaunch.hasVulkanShaders(game)
+            } else {
+                NativeLaunch.hasVulkanShaders(game)
+            }
             val preloader = NativeLaunch.findBepInExPreloader(game)
             val hasBepDir = game != null && File(game, "BepInEx").isDirectory
             val hasDriver = DriverManager.hasDriver(ctx)
@@ -303,6 +308,49 @@ class ElinLauncherViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(diagLogging = enabled) }
     }
 
+    fun convertShaders() {
+        if (_state.value.isBusy) return
+        val ctx = appContext()
+        val game = ElinRuntime.gameDir(ctx)
+        if (game == null) {
+            _state.update { it.copy(errorText = "Choose a valid Elin folder first.") }
+            return
+        }
+        _state.update { it.copy(isBusy = true, statusText = "Preparing shader converter…", errorText = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val err = NativeShaderConverter.convertGameDir(game) { fileLabel, done, total, status ->
+                val msg = if (status == "backing up") {
+                    "Backing up original $fileLabel…"
+                } else if (status == "already converted") {
+                    "$fileLabel already converted"
+                } else {
+                    "Converting $fileLabel ($done/$total)…"
+                }
+                _state.update { it.copy(statusText = msg) }
+            }
+            if (err == null) {
+                NativeLaunch.invalidateDataCache(ctx)
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        statusText = "",
+                        hasVulkanShaders = true,
+                        toastText = "Vulkan shaders converted — ready to play!",
+                    )
+                }
+            } else {
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        statusText = "",
+                        errorText = "Shader conversion failed: $err",
+                    )
+                }
+            }
+            refresh()
+        }
+    }
+
     fun rebuildDataCache() {
         viewModelScope.launch(Dispatchers.IO) {
             val ok = NativeLaunch.invalidateDataCache(appContext())
@@ -339,6 +387,32 @@ class ElinLauncherViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(isBusy = true, statusText = "Preparing native engine…", errorText = null) }
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                // Automatically convert PC D3D11 shaders on first launch if needed.
+                if (NativeShaderConverter.isAvailable() && !NativeShaderConverter.hasVulkanShaders(game)) {
+                    _state.update { it.copy(statusText = "Converting PC shaders to Vulkan…") }
+                    val convErr = NativeShaderConverter.convertGameDir(game) { fileLabel, done, total, status ->
+                        val msg = if (status == "backing up") {
+                            "Backing up original $fileLabel…"
+                        } else if (status == "already converted") {
+                            "$fileLabel already converted"
+                        } else {
+                            "Converting $fileLabel ($done/$total)…"
+                        }
+                        _state.update { it.copy(statusText = msg) }
+                    }
+                    if (convErr != null) {
+                        _state.update {
+                            it.copy(
+                                isBusy = false,
+                                statusText = "",
+                                errorText = "Shader conversion failed: $convErr",
+                            )
+                        }
+                        return@launch
+                    }
+                    NativeLaunch.invalidateDataCache(ctx)
+                    _state.update { it.copy(hasVulkanShaders = true) }
+                }
                 val intent = NativeLaunch.prepare(ctx, game) { msg ->
                     _state.update { it.copy(statusText = msg) }
                 }

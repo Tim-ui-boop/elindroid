@@ -69,3 +69,31 @@ add_library(FastNoiseSIMD_CLib SHARED
 target_compile_options(FastNoiseSIMD_CLib PRIVATE -O2 -fvisibility=hidden -fno-exceptions -fno-rtti -w)
 target_include_directories(FastNoiseSIMD_CLib PRIVATE fastnoise)
 target_link_libraries(FastNoiseSIMD_CLib log m)
+
+# libelinshader.so: in-app D3D11 (platform 4) -> Vulkan (platform 18, SMOL-V, SPIR-V 1.0) shader
+# converter embedding dxbc-spirv (MIT, commit e5fc1fc) and smol-v (MIT/Unlicense).
+file(GLOB DXBC_SPV_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaderconv/third_party/dxbc-spirv/dxbc/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaderconv/third_party/dxbc-spirv/ir/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaderconv/third_party/dxbc-spirv/ir/passes/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaderconv/third_party/dxbc-spirv/spirv/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaderconv/third_party/dxbc-spirv/util/*.cpp)
+add_library(elinshader SHARED
+    shaderconv/lz4_raw.cpp
+    shaderconv/dxbc_wrap.cpp
+    shaderconv/spv_rewrite.cpp
+    shaderconv/asset_repacker.cpp
+    shaderconv/shaderconv_jni.cpp
+    shaderconv/third_party/smolv/smolv.cpp
+    ${DXBC_SPV_SOURCES})
+target_compile_definitions(elinshader PRIVATE
+    DXBC_SPV_ENABLE_SM5
+    DXBC_SPV_ENABLE_SPIRV
+    NDEBUG)
+target_compile_options(elinshader PRIVATE -std=c++17 -O2 -DNDEBUG -fno-exceptions -fno-rtti -fvisibility=hidden -w)
+target_include_directories(elinshader PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaderconv
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaderconv/third_party/dxbc-spirv
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaderconv/third_party/dxbc-spirv/submodules/spirv_headers/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaderconv/third_party/smolv)
+target_link_libraries(elinshader log)

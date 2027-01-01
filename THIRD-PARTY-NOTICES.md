@@ -14,6 +14,9 @@ you need your own copy of the game. Elin is a trademark of its respective owner.
 | `unity-native/src/main/java/com/elindroid/nativeunity/Native{ControlsEditor,ControlsOverlay,ControlsProfile,InputBinding,TouchOverlay}.java` | ElinDroid original work (virtual controls & input bridge for `unity-native/`) | GNU GPL-3.0 (`LICENSE-native`) |
 | `unity-native/src/main/cpp/fastnoise/FastNoiseSIMD*` | FastNoiseSIMD 0.7.0 (https://github.com/Auburn/FastNoiseSIMD), Copyright (c) 2017 Jordan Peck, modified (`FN_ALIGNED_SETS` disabled for unaligned managed arrays) | MIT |
 | `unity-native/src/main/cpp/fastnoise/ARM/cpu-features.{c,h}` | Android Open Source Project (`cpufeatures` bundled in FastNoiseSIMD), Copyright (C) 2010 The Android Open Source Project | BSD-2-Clause |
+| `unity-native/src/main/cpp/shaderconv/third_party/dxbc-spirv/` | dxbc-spirv (commit `e5fc1fc`, https://github.com/doitsujin/dxbc-spirv), Copyright (c) 2025 Philip Rebohle (SM4/SM5 + SPIR-V subset) | MIT |
+| `unity-native/src/main/cpp/shaderconv/third_party/dxbc-spirv/submodules/spirv_headers/` | SPIRV-Headers (`spirv.hpp`, `GLSL.std.450.h`, https://github.com/KhronosGroup/SPIRV-Headers) | MIT-style (Khronos) |
+| `unity-native/src/main/cpp/shaderconv/third_party/smolv/` | smol-v (https://github.com/aras-p/smol-v), Copyright (c) 2016-2024 Aras Pranckevicius | MIT / Unlicense |
 | `unity-native/src/main/cpp/fastnoise/FastNoiseSIMD_CLib.cpp` | ElinDroid C ABI wrapper matching the 32 exports of `FastNoiseSIMD_CLib.dll` | MIT (`LICENSE`) |
 
 Files taken from Winlator carry the marker "Modified by D2Android" on their first line; their
@@ -47,6 +50,7 @@ Bundled inside `unity-native/` (committed):
 | `unity-native/src/main/cpp/vkshim/bc/etcpak/bcdec.h` | MIT or the Unlicense, Copyright (c) 2022 Sergii Kudlai | BC block decoder (BC texture conversion) |
 | `unity-native/src/main/cpp/fastnoise/` | MIT (Jordan Peck) / BSD-2-Clause (AOSP `cpu-features`) | ARM64 NEON `libFastNoiseSIMD_CLib.so` matching the 32 exports used by Elin's `Plugins.NoiseSystem.dll` (note: `cpu-features.{c,h}` is committed in the tree, not currently compiled into the Android target) |
 | `libsteam_api64.so` (built from `steam_stub/steam_api64_stub.c`) | GPL-3.0 (StormDroid original work) | ARM64 stub answering "Steam is not running" for the game's Steamworks.NET |
+| `libelinshader.so` (built from `unity-native/src/main/cpp/shaderconv/`) | MIT (`dxbc-spirv`, `SPIRV-Headers`), MIT / Unlicense (`smol-v`), GPL-3.0 (ElinDroid glue) | In-app D3D11 → Vulkan (SMOL-V, SPIR-V 1.0) shader converter with automatic original-asset backup |
 
 ## Components downloaded at build time (not committed)
 

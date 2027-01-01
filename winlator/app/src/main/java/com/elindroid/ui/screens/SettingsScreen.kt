@@ -53,6 +53,7 @@ fun SettingsScreen(
     onToggleOverlay: (Boolean) -> Unit,
     onToggleBepInEx: (Boolean) -> Unit,
     onToggleDiag: (Boolean) -> Unit,
+    onConvertShaders: () -> Unit,
     onRebuildCache: () -> Unit,
     onResetDefaults: () -> Unit,
 ) {
@@ -266,6 +267,23 @@ fun SettingsScreen(
             )
 
             SettingDivider()
+
+            OutlinedButton(
+                onClick = onConvertShaders,
+                enabled = !state.isBusy && state.gamePath != null,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+            ) {
+                Icon(Icons.Outlined.Cached, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (state.hasVulkanShaders) "Re-convert Shaders to Vulkan" else "Convert Shaders to Vulkan",
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

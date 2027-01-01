@@ -166,13 +166,279 @@ typedef struct
 static Counter c_acquire, c_submit, c_present, c_wait;
 static _Atomic uint64_t g_swapchains_created, g_swapchain_generation, g_problem_lines;
 static _Atomic uint64_t g_detail_acquire, g_detail_submit, g_detail_present;
+static atomic_bool g_device_lost;
+static atomic_bool g_device_lost_exited;
+static _Atomic uint64_t g_device_lost_ns;
+
+// ------------------------------------------------------------------ shader & pipeline breadcrumbs (for DEVICE LOST)
+// When Adreno resets with VK_ERROR_DEVICE_LOST, kernel fault logs need root. Instead, record a tiny
+// hash/fingerprint of every VkShaderModule and the most recent pipelines created and drawn so the crash
+// log names the exact SPIR-V modules involved without hurting normal frame time.
+
+#define SHADER_RING 256
+#define PIPE_RING 256
+#define RECENT_PIPE_RING 16
+
+typedef struct
+{
+    uint64_t module;
+    uint64_t hash;
+    size_t code_size;
+    uint32_t id;
+    char res_hint[40];
+} ShaderInfo;
+
+typedef struct
+{
+    uint64_t pipeline;
+    uint32_t id;
+    uint32_t vs_id;
+    uint32_t fs_id;
+    uint64_t vs_hash;
+    uint64_t fs_hash;
+    char vs_hint[32];
+    char fs_hint[32];
+    uint32_t stage_mask;
+    uint32_t created_ms;
+    VkResult result;
+} PipeInfo;
+
+static pthread_mutex_t g_trace_lock = PTHREAD_MUTEX_INITIALIZER;
+static ShaderInfo g_shaders[SHADER_RING];
+static uint32_t g_shader_next = 1;
+static PipeInfo g_pipes[PIPE_RING];
+static uint32_t g_pipe_next = 1;
+static PipeInfo g_recent_pipes[RECENT_PIPE_RING];
+static uint32_t g_recent_pipe_head;
+static _Atomic uint64_t g_last_bound_pipe;
+static uint64_t g_recent_bound[8];
+static _Atomic uint32_t g_recent_bound_head;
+static uint64_t g_start_ns;
+
+static PFN_vkCreateShaderModule real_create_shader_module;
+static PFN_vkDestroyShaderModule real_destroy_shader_module;
+static PFN_vkDestroyPipeline real_destroy_pipeline;
+static PFN_vkCmdBindPipeline real_cmd_bind_pipeline;
+
+static uint64_t fnv1a_64(const uint8_t* data, size_t len)
+{
+    uint64_t h = 14695981039346656037ull;
+    for (size_t i = 0; i < len; i++)
+    {
+        h ^= (uint64_t)data[i];
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+// Extract the first meaningful OpName string (e.g. "el_vs_s0_b0") from a SPIR-V word stream.
+// repack_plat18.py drops all original OpNames except "main" and our unique resource names.
+static void spv_extract_hint(const uint32_t* words, size_t word_count, char* out, size_t out_size)
+{
+    out[0] = 0;
+    if (!words || word_count < 6 || words[0] != 0x07230203u)
+        return;
+    size_t pos = 5;
+    size_t best_len = 0;
+    int seen = 0;
+    while (pos < word_count && seen < 64)
+    {
+        uint32_t opw = words[pos];
+        uint32_t op = opw & 0xffffu;
+        uint32_t cnt = opw >> 16;
+        if (cnt == 0 || pos + cnt > word_count)
+            break;
+        if (op == 5 && cnt >= 3)   // OpName id str...
+        {
+            seen++;
+            const char* s = (const char*)&words[pos + 2];
+            size_t max_bytes = (cnt - 2) * 4;
+            size_t slen = strnlen(s, max_bytes);
+            if (slen > 0 && strcmp(s, "main") != 0 && best_len == 0)
+            {
+                snprintf(out, out_size, "%.*s", (int)slen, s);
+                best_len = slen;
+            }
+        }
+        else if (op == 71 || op == 72 || op == 30 || op == 32 || op == 54)
+        {
+            // Past debug/name section in canonical SPIR-V layout.
+            break;
+        }
+        pos += cnt;
+    }
+    if (best_len == 0)
+        snprintf(out, out_size, "-");
+}
+
+static uint64_t now_ns(void);
+static bool diag_on(void);
+
+static ShaderInfo* find_shader_locked(uint64_t module)
+{
+    for (int i = 0; i < SHADER_RING; i++)
+        if (g_shaders[i].module == module && module != 0)
+            return &g_shaders[i];
+    return NULL;
+}
+
+static PipeInfo* find_pipe_locked(uint64_t pipeline)
+{
+    for (int i = 0; i < PIPE_RING; i++)
+        if (g_pipes[i].pipeline == pipeline && pipeline != 0)
+            return &g_pipes[i];
+    return NULL;
+}
+
+static void record_shader(VkShaderModule mod, const VkShaderModuleCreateInfo* info)
+{
+    if (!mod || !info || !info->pCode || info->codeSize < 20)
+        return;
+    uint64_t h = fnv1a_64((const uint8_t*)info->pCode, info->codeSize);
+    char hint[40];
+    spv_extract_hint(info->pCode, info->codeSize / 4, hint, sizeof(hint));
+    pthread_mutex_lock(&g_trace_lock);
+    uint32_t id = g_shader_next++;
+    ShaderInfo* slot = &g_shaders[id % SHADER_RING];
+    slot->module = (uint64_t)mod;
+    slot->hash = h;
+    slot->code_size = info->codeSize;
+    slot->id = id;
+    snprintf(slot->res_hint, sizeof(slot->res_hint), "%s", hint);
+    pthread_mutex_unlock(&g_trace_lock);
+}
+
+static void log_created_pipe_line(const PipeInfo* pi)
+{
+    // Only emit live lines when ELINDROID_DIAG=1, otherwise keep them in the ring for DEVICE LOST dumps.
+    if (!diag_on())
+        return;
+    LOG("pipe #%u (t=%u ms, r=%d): VS #%u %016llx (%s) | FS #%u %016llx (%s)",
+        pi->id, pi->created_ms, pi->result,
+        pi->vs_id, (unsigned long long)pi->vs_hash, pi->vs_hint,
+        pi->fs_id, (unsigned long long)pi->fs_hash, pi->fs_hint);
+}
+
+static void forget_shader(VkShaderModule mod)
+{
+    if (!mod)
+        return;
+    pthread_mutex_lock(&g_trace_lock);
+    ShaderInfo* s = find_shader_locked((uint64_t)mod);
+    if (s)
+        s->module = 0;
+    pthread_mutex_unlock(&g_trace_lock);
+}
+
+static void record_pipelines(uint32_t n, const VkGraphicsPipelineCreateInfo* infos, const VkPipeline* out, VkResult r)
+{
+    uint64_t now = now_ns();
+    if (!g_start_ns)
+        g_start_ns = now;
+    uint32_t elapsed_ms = (uint32_t)((now - g_start_ns) / 1000000ull);
+    pthread_mutex_lock(&g_trace_lock);
+    for (uint32_t i = 0; i < n; i++)
+    {
+        uint64_t pipe_h = (out && out[i]) ? (uint64_t)out[i] : 0;
+        PipeInfo pi;
+        memset(&pi, 0, sizeof(pi));
+        pi.pipeline = pipe_h;
+        pi.id = g_pipe_next++;
+        pi.created_ms = elapsed_ms;
+        pi.result = r;
+        const VkGraphicsPipelineCreateInfo* ci = infos ? &infos[i] : NULL;
+        for (uint32_t s = 0; ci && ci->pStages && s < ci->stageCount; s++)
+        {
+            const VkPipelineShaderStageCreateInfo* st = &ci->pStages[s];
+            pi.stage_mask |= (uint32_t)st->stage;
+            ShaderInfo* sh = find_shader_locked((uint64_t)st->module);
+            if (st->stage == VK_SHADER_STAGE_VERTEX_BIT)
+            {
+                pi.vs_id = sh ? sh->id : 0;
+                pi.vs_hash = sh ? sh->hash : 0;
+                snprintf(pi.vs_hint, sizeof(pi.vs_hint), "%s", sh ? sh->res_hint : "?");
+            }
+            else if (st->stage == VK_SHADER_STAGE_FRAGMENT_BIT)
+            {
+                pi.fs_id = sh ? sh->id : 0;
+                pi.fs_hash = sh ? sh->hash : 0;
+                snprintf(pi.fs_hint, sizeof(pi.fs_hint), "%s", sh ? sh->res_hint : "?");
+            }
+        }
+        g_pipes[pi.id % PIPE_RING] = pi;
+        g_recent_pipes[g_recent_pipe_head % RECENT_PIPE_RING] = pi;
+        g_recent_pipe_head++;
+        log_created_pipe_line(&pi);
+    }
+    pthread_mutex_unlock(&g_trace_lock);
+}
+
+static void forget_pipeline(VkPipeline pipe)
+{
+    if (!pipe)
+        return;
+    pthread_mutex_lock(&g_trace_lock);
+    PipeInfo* p = find_pipe_locked((uint64_t)pipe);
+    if (p)
+        p->pipeline = 0;
+    pthread_mutex_unlock(&g_trace_lock);
+}
+
+static void dump_device_lost_breadcrumbs(void)
+{
+    pthread_mutex_lock(&g_trace_lock);
+    uint64_t now = now_ns();
+    uint32_t now_ms = g_start_ns ? (uint32_t)((now - g_start_ns) / 1000000ull) : 0;
+    LOG("=== DEVICE LOST BREADCRUMBS at t=%u ms (no root needed) ===", now_ms);
+    uint32_t count_p = g_recent_pipe_head < RECENT_PIPE_RING ? g_recent_pipe_head : RECENT_PIPE_RING;
+    uint32_t start = g_recent_pipe_head - count_p;
+    for (uint32_t i = 0; i < count_p; i++)
+    {
+        const PipeInfo* p = &g_recent_pipes[(start + i) % RECENT_PIPE_RING];
+        LOG("  recent pipe #%u (t=%u ms, r=%d, stages=0x%x): VS #%u %016llx (%s) | FS #%u %016llx (%s)",
+            p->id, p->created_ms, p->result, p->stage_mask,
+            p->vs_id, (unsigned long long)p->vs_hash, p->vs_hint,
+            p->fs_id, (unsigned long long)p->fs_hash, p->fs_hint);
+    }
+    uint32_t bh = atomic_load_explicit(&g_recent_bound_head, memory_order_relaxed);
+    LOG("  last drawn pipelines (newest first):");
+    for (uint32_t i = 0; i < 8; i++)
+    {
+        if (bh <= i)
+            break;
+        uint64_t ph = g_recent_bound[(bh - 1 - i) % 8];
+        PipeInfo* p = find_pipe_locked(ph);
+        if (p)
+            LOG("    [%u] pipe #%u: VS #%u %016llx (%s) | FS #%u %016llx (%s)",
+                i, p->id,
+                p->vs_id, (unsigned long long)p->vs_hash, p->vs_hint,
+                p->fs_id, (unsigned long long)p->fs_hash, p->fs_hint);
+        else
+            LOG("    [%u] pipe 0x%llx (evicted/unknown)", i, (unsigned long long)ph);
+    }
+    LOG("=== END BREADCRUMBS ===");
+    pthread_mutex_unlock(&g_trace_lock);
+}
+
+static void on_device_lost(void)
+{
+    if (!atomic_exchange(&g_device_lost, true))
+    {
+        atomic_store(&g_device_lost_ns, now_ns());
+        LOG("DEVICE LOST: the GPU no longer takes work; halting further submits to prevent driver memory leak/OOM");
+        dump_device_lost_breadcrumbs();
+    }
+}
+
+static bool is_device_lost(void)
+{
+    return atomic_load_explicit(&g_device_lost, memory_order_acquire);
+}
 
 static void count(Counter* c, VkResult r)
 {
-    // A lost device takes no more work: from here on the screen shows the last frame drawn before it.
-    static atomic_bool device_lost;
-    if (r == VK_ERROR_DEVICE_LOST && !atomic_exchange(&device_lost, true))
-        LOG("DEVICE LOST: the GPU no longer takes work, the picture stays on the last frame drawn");
+    if (r == VK_ERROR_DEVICE_LOST)
+        on_device_lost();
     atomic_fetch_add(&c->calls, 1);
     switch (r)
     {
@@ -531,16 +797,58 @@ static VKAPI_ATTR void VKAPI_CALL shim_CmdBeginRenderPass2KHR(VkCommandBuffer cb
     real_cmd_begin_pass2khr(cb, info, sub);
 }
 
+static VKAPI_ATTR VkResult VKAPI_CALL shim_CreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo* info,
+                                                               const VkAllocationCallbacks* alloc, VkShaderModule* out)
+{
+    VkResult r = real_create_shader_module(device, info, alloc, out);
+    if (r == VK_SUCCESS && out)
+        record_shader(*out, info);
+    return r;
+}
+
+static VKAPI_ATTR void VKAPI_CALL shim_DestroyShaderModule(VkDevice device, VkShaderModule mod,
+                                                           const VkAllocationCallbacks* alloc)
+{
+    forget_shader(mod);
+    real_destroy_shader_module(device, mod, alloc);
+}
+
+static VKAPI_ATTR void VKAPI_CALL shim_DestroyPipeline(VkDevice device, VkPipeline pipe,
+                                                       const VkAllocationCallbacks* alloc)
+{
+    forget_pipeline(pipe);
+    real_destroy_pipeline(device, pipe, alloc);
+}
+
+static VKAPI_ATTR void VKAPI_CALL shim_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bind_point,
+                                                       VkPipeline pipeline)
+{
+    if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS && pipeline != 0)
+    {
+        uint64_t ph = (uint64_t)pipeline;
+        if (atomic_load_explicit(&g_last_bound_pipe, memory_order_relaxed) != ph)
+        {
+            atomic_store_explicit(&g_last_bound_pipe, ph, memory_order_relaxed);
+            uint32_t idx = atomic_fetch_add_explicit(&g_recent_bound_head, 1, memory_order_relaxed);
+            g_recent_bound[idx % 8] = ph;
+        }
+    }
+    real_cmd_bind_pipeline(cb, bind_point, pipeline);
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL shim_CreateGraphicsPipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
                                                                   const VkGraphicsPipelineCreateInfo* infos,
                                                                   const VkAllocationCallbacks* alloc, VkPipeline* out)
 {
+    if (is_device_lost())
+        return VK_ERROR_DEVICE_LOST;
     uint64_t t0 = now_ns();
     VkResult r = real_create_pipelines(device, cache, n, infos, alloc, out);
     PERF_ADD(g_perf_pipeline_ns, now_ns() - t0);
     PERF_ADD(g_perf_pipelines, n);
     if (r != VK_SUCCESS)
         PERF_ADD(g_perf_pipeline_fails, n);
+    record_pipelines(n, infos, out, r);
     return r;
 }
 
@@ -700,6 +1008,18 @@ static void* watchdog(void* arg)
     for (;;)
     {
         sleep(1);
+        // After VK_ERROR_DEVICE_LOST, Unity keeps looping and leaks memory if left alive.
+        // Give logcat a brief moment to flush the breadcrumbs, then terminate this :unity process cleanly
+        // so the launcher stays intact and other phone apps are not killed by lmkd.
+        if (is_device_lost())
+        {
+            uint64_t lost_at = atomic_load_explicit(&g_device_lost_ns, memory_order_relaxed);
+            if (lost_at && now_ns() - lost_at > 2000000000ull && !atomic_exchange(&g_device_lost_exited, true))
+            {
+                LOG("DEVICE LOST: exiting :unity process cleanly to protect phone memory");
+                _exit(134);
+            }
+        }
         if (++seconds % PERF_SECONDS == 0)
         {
             bcconv_log_summary();   // the BC conversion's totals, when they changed
@@ -980,6 +1300,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL shim_GetSwapchainImagesKHR(VkDevice device
 static VKAPI_ATTR VkResult VKAPI_CALL shim_AcquireNextImageKHR(VkDevice device, VkSwapchainKHR swapchain, uint64_t timeout,
                                                               VkSemaphore semaphore, VkFence fence, uint32_t* index)
 {
+    if (is_device_lost())
+    {
+        usleep(50000);
+        return VK_ERROR_DEVICE_LOST;
+    }
     Slot* s = enter("vkAcquireNextImageKHR");
     uint64_t t0 = now_ns();
     VkResult r = device_fns(device)->acquire(device, swapchain, timeout, semaphore, fence, index);
@@ -998,6 +1323,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL shim_AcquireNextImageKHR(VkDevice device, 
 static VKAPI_ATTR VkResult VKAPI_CALL shim_AcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR* info,
                                                                uint32_t* index)
 {
+    if (is_device_lost())
+    {
+        usleep(50000);
+        return VK_ERROR_DEVICE_LOST;
+    }
     Slot* s = enter("vkAcquireNextImage2KHR");
     uint64_t t0 = now_ns();
     VkResult r = device_fns(device)->acquire2(device, info, index);
@@ -1014,6 +1344,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL shim_AcquireNextImage2KHR(VkDevice device,
 
 static VKAPI_ATTR VkResult VKAPI_CALL shim_QueueSubmit(VkQueue queue, uint32_t n, const VkSubmitInfo* submits, VkFence fence)
 {
+    if (is_device_lost())
+    {
+        usleep(50000);
+        return VK_ERROR_DEVICE_LOST;
+    }
     for (uint32_t i = 0; i < n; i++)
         bcconv_before_submit(submits[i].pCommandBuffers, submits[i].commandBufferCount);
     VkResult r = device_fns(queue)->submit(queue, n, submits, fence);
@@ -1037,6 +1372,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL shim_QueueSubmit(VkQueue queue, uint32_t n
 static VkResult submit2_common(PFN_vkQueueSubmit2 real, const char* name, VkQueue queue, uint32_t n,
                                const VkSubmitInfo2* submits, VkFence fence)
 {
+    if (is_device_lost())
+    {
+        usleep(50000);
+        return VK_ERROR_DEVICE_LOST;
+    }
     for (uint32_t i = 0; i < n; i++)
         for (uint32_t k = 0; k < submits[i].commandBufferInfoCount; k++)
             bcconv_before_submit(&submits[i].pCommandBufferInfos[k].commandBuffer, 1);
@@ -1068,6 +1408,11 @@ EXPORT uint64_t vkshim_frame_count(void)
 
 static VKAPI_ATTR VkResult VKAPI_CALL shim_QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* info)
 {
+    if (is_device_lost())
+    {
+        usleep(50000);
+        return VK_ERROR_DEVICE_LOST;
+    }
     Slot* s = enter("vkQueuePresentKHR");
     uint64_t t0 = now_ns();
     VkResult r = device_fns(queue)->present(queue, info);
@@ -1173,6 +1518,10 @@ static PFN_vkVoidFunction device_hook(const char* name, PFN_vkVoidFunction real)
     PERF_HOOK("vkCmdBeginRenderPass2", real_cmd_begin_pass2, shim_CmdBeginRenderPass2)
     PERF_HOOK("vkCmdBeginRenderPass2KHR", real_cmd_begin_pass2khr, shim_CmdBeginRenderPass2KHR)
     PERF_HOOK("vkCreateGraphicsPipelines", real_create_pipelines, shim_CreateGraphicsPipelines)
+    PERF_HOOK("vkDestroyPipeline", real_destroy_pipeline, shim_DestroyPipeline)
+    PERF_HOOK("vkCreateShaderModule", real_create_shader_module, shim_CreateShaderModule)
+    PERF_HOOK("vkDestroyShaderModule", real_destroy_shader_module, shim_DestroyShaderModule)
+    PERF_HOOK("vkCmdBindPipeline", real_cmd_bind_pipeline, shim_CmdBindPipeline)
 #undef PERF_HOOK
     for (size_t i = 0; i < sizeof(g_device_hooks) / sizeof(g_device_hooks[0]); i++)
         if (!strcmp(name, g_device_hooks[i].name))

@@ -46,6 +46,7 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
     private static native void nativeMouseButton(int button, boolean down, float nx, float ny);
     private static native void nativeMouseScroll(float sx, float sy, float nx, float ny);
     private static native void nativeKey(int unityKeyCode, boolean down);
+    private static native void nativeInputChar(int ch);
     private static native void nativeReleaseAllKeys();
 
     /** Last normalized mouse cursor position so virtual mouse/wheel buttons act at the cursor. */
@@ -268,19 +269,42 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
         return true;
     }
 
+    /** Sends committed text (e.g. from Android's soft keyboard) into Unity's Input.inputString. */
+    public boolean handleCommittedText(String text) {
+        if (text == null || text.isEmpty() || !ensureNative()) return false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= 32 && c <= 126 || c == '\b' || c == '\r' || c == '\n' || c == '\t') {
+                nativeInputChar(c == '\n' ? '\r' : c);
+            }
+        }
+        return true;
+    }
+
     @Override
     public boolean onKey(View v, int keyCode, KeyEvent event) {
         if (host == null) return false;
+        int action = event.getAction();
+        // Capture shifted/symbol characters from Android's soft keyboard directly for Input.inputString.
+        int uni = event.getUnicodeChar();
+        boolean isPrintable = uni >= 32 && uni <= 126;
         int uk = androidKeyCodeToUnity(keyCode);
         if (uk > 0 && ensureNative()) {
-            int action = event.getAction();
             if (action == KeyEvent.ACTION_DOWN) {
-                nativeKey(uk, true);
+                boolean shiftedPrintable = isPrintable && (event.getMetaState() & KeyEvent.META_SHIFT_ON) != 0 && uni != uk;
+                if (shiftedPrintable) {
+                    nativeInputChar(uni);
+                } else {
+                    nativeKey(uk, true);
+                }
                 return true;
             } else if (action == KeyEvent.ACTION_UP) {
                 nativeKey(uk, false);
                 return true;
             }
+        } else if (isPrintable && action == KeyEvent.ACTION_DOWN && ensureNative()) {
+            nativeInputChar(uni);
+            return true;
         }
         return host.injectInputEvent(event);
     }

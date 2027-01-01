@@ -54,6 +54,7 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
     private View overlay;
     private NativeControlsOverlay controlsOverlay;
     private NativeControlsEditor controlsEditor;
+    private boolean softKeyboardShown;
 
     private static NativeUnityActivity current;
     private final Handler bootDiagnostics = new Handler(Looper.getMainLooper());
@@ -342,6 +343,7 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
     }
 
     @Override protected void onPause() {
+        if (softKeyboardShown) hideSoftKeyboard();
         if (controlsOverlay != null) controlsOverlay.releaseAll();
         super.onPause();
         mUnityPlayer.pause();
@@ -381,6 +383,39 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
         }
     }
 
+    public static final String ACTION_SOFT_KEYBOARD = "ACTION_SOFT_KEYBOARD";
+
+    /**
+     * Shows or hides Android's soft keyboard for Elin's in-game search bars / text fields.
+     * Unity's Windows-built player never opens TouchScreenKeyboard on its own, so we toggle
+     * the system IME against the focused UnityPlayer view (key events flow through dispatchKeyEvent
+     * into NativeTouchOverlay -> il2mono's virtual keyboard / Input.inputString).
+     */
+    private void hideSoftKeyboard() {
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null && mUnityPlayer != null) {
+            imm.hideSoftInputFromWindow(mUnityPlayer.getWindowToken(), 0);
+        }
+        softKeyboardShown = false;
+        hideSystemBars();
+    }
+
+    public void toggleSoftKeyboard() {
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm == null || mUnityPlayer == null) return;
+        if (softKeyboardShown) {
+            hideSoftKeyboard();
+        } else {
+            mUnityPlayer.requestFocus();
+            // SHOW_FORCED guarantees the IME appears even when the host view has no EditText editor.
+            imm.showSoftInput(mUnityPlayer, android.view.inputmethod.InputMethodManager.SHOW_FORCED);
+            imm.toggleSoftInput(android.view.inputmethod.InputMethodManager.SHOW_FORCED, 0);
+            softKeyboardShown = true;
+        }
+    }
+
     /**
      * The overlay's input (mouse and keyboard events made from the on-screen controls) into the
      * player. Positions are the player's own view coordinates (the overlay takes a boxed player's
@@ -392,7 +427,13 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
 
     // The NDK does not deliver ACTION_MULTIPLE key events; inject them.
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_MULTIPLE) return mUnityPlayer.injectEvent(event);
+        if (event.getAction() == KeyEvent.ACTION_MULTIPLE) {
+            if (overlay instanceof NativeTouchOverlay
+                    && ((NativeTouchOverlay) overlay).handleCommittedText(event.getCharacters())) {
+                return true;
+            }
+            return mUnityPlayer.injectEvent(event);
+        }
         if (overlay instanceof View.OnKeyListener
                 && ((View.OnKeyListener) overlay).onKey(overlay, event.getKeyCode(), event)) return true;
         return super.dispatchKeyEvent(event);

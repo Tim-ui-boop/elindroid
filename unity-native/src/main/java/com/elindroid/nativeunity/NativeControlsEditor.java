@@ -59,8 +59,14 @@ public final class NativeControlsEditor implements NativeControlsOverlay.Listene
             overlay.setOverlayVisible(next);
             ((Button) v).setText(next ? "Pad: On" : "Pad: Off");
         });
+        Button kbBtn = makeChip("Keys", v -> {
+            if (activity instanceof NativeUnityActivity) {
+                ((NativeUnityActivity) activity).toggleSoftKeyboard();
+            }
+        });
         Button editToggle = makeChip("Edit", v -> enter());
         cornerBar.addView(hideShowBtn);
+        cornerBar.addView(kbBtn);
         cornerBar.addView(editToggle);
 
         FrameLayout.LayoutParams cornerLp = new FrameLayout.LayoutParams(

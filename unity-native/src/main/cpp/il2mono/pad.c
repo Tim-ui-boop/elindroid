@@ -1097,6 +1097,16 @@ IL2MONO_API void JNICALL Java_com_elindroid_nativeunity_NativeTouchOverlay_nativ
     pthread_mutex_unlock(&g_vmouse_lock);
 }
 
+IL2MONO_API void JNICALL Java_com_elindroid_nativeunity_NativeTouchOverlay_nativeInputChar(
+    JNIEnv* env, jclass cls, jint ch)
+{
+    if (ch <= 0 || ch > 127) return;
+    pthread_mutex_lock(&g_vmouse_lock);
+    g_vmouse.touch_active = true;
+    vkey_push_input_char_locked((char)ch);
+    pthread_mutex_unlock(&g_vmouse_lock);
+}
+
 IL2MONO_API void JNICALL Java_com_elindroid_nativeunity_NativeTouchOverlay_nativeReleaseAllKeys(
     JNIEnv* env, jclass cls)
 {

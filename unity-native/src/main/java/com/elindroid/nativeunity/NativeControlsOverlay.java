@@ -262,7 +262,7 @@ public class NativeControlsOverlay extends View {
 
     private void pressButton(Element el) {
         NativeInputBinding b = el.bindings[0];
-        if (el.toggleSwitch && b != null && !b.isScroll()) {
+        if (el.toggleSwitch && b != null && !b.isScroll() && !b.isAction()) {
             boolean nowOn = !Boolean.TRUE.equals(toggleState.get(el));
             toggleState.put(el, nowOn);
             setBindingHeld(b, nowOn);
@@ -271,7 +271,11 @@ public class NativeControlsOverlay extends View {
         int cur = activeTouchCount.containsKey(el) ? activeTouchCount.get(el) : 0;
         activeTouchCount.put(el, cur + 1);
         if (cur == 0) {
-            if (b != null && b.isScroll()) {
+            if (b != null && b.isAction()) {
+                if (getContext() instanceof NativeUnityActivity) {
+                    ((NativeUnityActivity) getContext()).toggleSoftKeyboard();
+                }
+            } else if (b != null && b.isScroll()) {
                 fireScrollPulse(el, b);
             } else {
                 setBindingHeld(b, true);
@@ -287,12 +291,12 @@ public class NativeControlsOverlay extends View {
     }
 
     private void releaseButton(Element el) {
-        if (el.toggleSwitch && el.bindings[0] != null && !el.bindings[0].isScroll()) return;
+        if (el.toggleSwitch && el.bindings[0] != null && !el.bindings[0].isScroll() && !el.bindings[0].isAction()) return;
         Integer curObj = activeTouchCount.get(el);
         int cur = curObj != null ? curObj : 0;
         if (cur <= 1) {
             activeTouchCount.remove(el);
-            if (el.bindings[0] != null && !el.bindings[0].isScroll()) {
+            if (el.bindings[0] != null && !el.bindings[0].isScroll() && !el.bindings[0].isAction()) {
                 setBindingHeld(el.bindings[0], false);
             }
         } else {
@@ -353,7 +357,7 @@ public class NativeControlsOverlay extends View {
     }
 
     private void setBindingHeld(NativeInputBinding b, boolean down) {
-        if (b == null || b.isNone() || inputSink == null) return;
+        if (b == null || b.isNone() || b.isAction() || inputSink == null) return;
         if (b.isScroll()) {
             if (down) inputSink.sendVirtualScroll((float) b.code);
             return;

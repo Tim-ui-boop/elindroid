@@ -15,6 +15,7 @@ public final class NativeInputBinding {
     public static final int KIND_KEY = 1;
     public static final int KIND_MOUSE_BTN = 2;
     public static final int KIND_SCROLL = 3;
+    public static final int KIND_ACTION = 4;
 
     public final String id;
     public final String label;       // Short text drawn on the button
@@ -48,6 +49,10 @@ public final class NativeInputBinding {
         return kind == KIND_KEY;
     }
 
+    public boolean isAction() {
+        return kind == KIND_ACTION;
+    }
+
     private static final List<NativeInputBinding> ALL;
     private static final Map<String, NativeInputBinding> BY_ID;
     private static final List<String> CATEGORIES;
@@ -60,6 +65,9 @@ public final class NativeInputBinding {
         List<String> cats = new ArrayList<>();
 
         NONE = add(list, map, cats, "NONE", "?", "(None)", "None", KIND_NONE, 0);
+
+        // Special actions
+        add(list, map, cats, "ACTION_SOFT_KEYBOARD", "KB", "Android Soft Keyboard", "Actions", KIND_ACTION, 1);
 
         // Mouse
         add(list, map, cats, "MOUSE_LEFT", "LMB", "Mouse Left Click", "Mouse", KIND_MOUSE_BTN, 0);

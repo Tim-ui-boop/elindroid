@@ -144,8 +144,10 @@ elindroid/
 
 ## Licence
 
-ElinDroid's own Wine-route code: MIT (`LICENSE`). Winlator core: LGPL 2.1 (`winlator/LICENSE`).
-Proton-Wine & `gamenative-audio`: LGPL 2.1+. Native Unity module and scripts ported from
-StormDroid (`unity-native/`, `tools/unity/`): GPL-3.0 (`LICENSE-native`), Copyright (c) 2026
-udarmolota. FastNoiseSIMD (`unity-native/src/main/cpp/fastnoise/`): MIT, Jordan Peck.
-See `THIRD-PARTY-NOTICES.md`.
+ElinDroid's own Wine-route code (and `FastNoiseSIMD_CLib.cpp`): MIT (`LICENSE`).
+Winlator core: LGPL 2.1 (`winlator/LICENSE`). Proton-Wine & `gamenative-audio`: LGPL 2.1+.
+Native Unity module, `NativeLaunch.java`, virtual controls overlay, and scripts ported from
+StormDroid (`unity-native/`, `tools/unity/`): GPL-3.0 (`LICENSE-native`), with the GPL-3.0
+section 7 Unity-linking permission — see `THIRD-PARTY-NOTICES.md`.
+FastNoiseSIMD (`unity-native/src/main/cpp/fastnoise/`): MIT, Copyright (c) 2017 Jordan Peck
+(bundled `ARM/cpu-features.{c,h}`: BSD-2-Clause, AOSP).

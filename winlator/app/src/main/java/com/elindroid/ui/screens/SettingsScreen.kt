@@ -46,7 +46,6 @@ fun SettingsScreen(
     onToggleLetterbox: (Boolean) -> Unit,
     onSelectMipmap: (Int) -> Unit,
     onSelectFps: (Int) -> Unit,
-    onToggleSwappy: (Boolean) -> Unit,
     onToggleGfxDirect: (Boolean) -> Unit,
     onSelectDriverMode: (String) -> Unit,
     onPickDriver: () -> Unit,
@@ -138,23 +137,8 @@ fun SettingsScreen(
             SettingDivider()
 
             SwitchRow(
-                title = "Frame Pacing (Swappy)",
-                subtitle = "Sends ELINDROID_NO_SWAPPY=1 when off.",
-                badge = "Not wired yet",
-                badgeTone = ChipTone.WARNING,
-                checked = state.useSwappy,
-                onCheckedChange = onToggleSwappy,
-            )
-            WarningBanner(
-                text = "Not wired yet in unity-native: swappy_switch.cpp is currently not linked into this Unity 2021.3 player build, so toggling this has no effect until Swappy is added.",
-                isError = false,
-            )
-
-            SettingDivider()
-
-            SwitchRow(
                 title = "Single-Thread Graphics",
-                subtitle = "Passes -force-gfx-direct. Can help stability, usually slower.",
+                subtitle = "Passes -force-gfx-direct. Can improve stability, usually slower.",
                 badge = "Native",
                 badgeTone = ChipTone.SUCCESS,
                 checked = state.gfxDirect,
@@ -251,7 +235,7 @@ fun SettingsScreen(
                 subtitle = if (state.hasBepInExPreloader) {
                     "Preloader found: ${state.bepInExPreloaderName}"
                 } else {
-                    "No Doorstop preloader DLL detected under Elin/BepInEx/core."
+                    "No compatible preloader DLL found in Elin/BepInEx/core."
                 },
                 badge = "Experimental",
                 badgeTone = ChipTone.WARNING,
@@ -260,12 +244,12 @@ fun SettingsScreen(
             )
             if (state.bepInExEnabled && !state.hasBepInExPreloader) {
                 WarningBanner(
-                    text = "Partial wiring: BepInEx 6 ships BepInEx.Preloader.Unity.dll rather than the older Doorstop BepInEx.Preloader.dll, and ARM64 mod compatibility is still experimental. Leave Off if Elin fails to boot.",
+                    text = "BepInEx 6 uses BepInEx.Preloader.Unity.dll rather than the older BepInEx.Preloader.dll, and ARM64 mod support is still experimental. Turn Off if Elin fails to boot.",
                     isError = false,
                 )
             } else if (state.bepInExEnabled) {
                 WarningBanner(
-                    text = "Experimental on Native Unity: turn this Off if the game crashes on startup after enabling mods.",
+                    text = "Experimental: turn this Off if Elin crashes on startup after enabling mods.",
                     isError = false,
                 )
             }
@@ -317,38 +301,30 @@ fun SettingsScreen(
             }
         }
 
-        // Card 5: Explicit disclosure of legacy Wine-only / unwired settings
-        GlassCard(borderColor = ElinColors.Warning.copy(alpha = 0.55f)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SectionHeader("LEGACY WINE-ONLY OPTIONS")
-                StatusChip(label = "Not used in Native", tone = ChipTone.WARNING)
+        // Card 5: Legacy Wine options (only shown when the Wine runtime is actually bundled).
+        if (state.hasWineRuntime) {
+            GlassCard(borderColor = ElinColors.Warning.copy(alpha = 0.55f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SectionHeader("LEGACY WINE-ONLY OPTIONS")
+                    StatusChip(label = "Not used in Native", tone = ChipTone.WARNING)
+                }
+
+                WarningBanner(
+                    text = "These options belong only to the legacy Wine/Proton fallback and do not affect Native Unity.",
+                    isError = false,
+                )
+
+                WineOnlyItem("Direct AAudio (gamenative-audio)", if (state.wineGameNativeAudio) "On" else "Off")
+                WineOnlyItem("DXVK 1.x Compatibility (Sarek 1.11)", if (state.wineDxvkSarek) "On" else "Off")
+                WineOnlyItem("Turnip Safe Mode (TU_DEBUG)", if (state.wineTuDebugSafe) "On" else "Off")
+                WineOnlyItem("Verbose Wine Audio Log (+mmdevapi, +alsa)", if (state.wineAudioDebug) "On" else "Off")
+                WineOnlyItem("Wine Single-Thread Rendering", if (state.wineGfxDirect) "On" else "Off")
+                WineOnlyItem("Wine Display Resolution", state.wineResolutionMode)
             }
-
-            WarningBanner(
-                text = if (state.hasWineRuntime) {
-                    "These options belong only to the legacy Wine/Proton fallback and do not affect Native Unity."
-                } else {
-                    "This APK is a Native Unity-only build. None of these legacy Wine/Proton settings are active or wired here."
-                },
-                isError = false,
-            )
-
-            WineOnlyItem("Direct AAudio (gamenative-audio)", if (state.wineGameNativeAudio) "On" else "Off")
-            WineOnlyItem("DXVK 1.x Compatibility (Sarek 1.11)", if (state.wineDxvkSarek) "On" else "Off")
-            WineOnlyItem("Turnip Safe Mode (TU_DEBUG)", if (state.wineTuDebugSafe) "On" else "Off")
-            WineOnlyItem("Verbose Wine Audio Log (+mmdevapi, +alsa)", if (state.wineAudioDebug) "On" else "Off")
-            WineOnlyItem("Wine Single-Thread Rendering", if (state.wineGfxDirect) "On" else "Off")
-            WineOnlyItem("Wine Display Resolution Spinner", state.wineResolutionMode)
-
-            Text(
-                text = "Also not wired yet: in-app shader converter (run build_plat18_assets.py offline after Elin updates).",
-                style = MaterialTheme.typography.bodySmall,
-                color = ElinColors.Muted,
-            )
         }
     }
 }

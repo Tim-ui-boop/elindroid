@@ -77,7 +77,7 @@ data class LauncherUiState(
             ReadinessTone.READY -> "Ready"
             ReadinessTone.PREPARING -> "Preparing"
             ReadinessTone.SETUP -> "Setup needed"
-            ReadinessTone.PC_SHADERS -> "Shaders PC-only"
+            ReadinessTone.PC_SHADERS -> "Needs Vulkan shaders"
         }
 
     val resolutionShortPill: String
@@ -267,12 +267,7 @@ class ElinLauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setUseSwappy(enabled: Boolean) {
         prefs().edit().putBoolean(NativeLaunch.KEY_NATIVE_USE_SWAPPY, enabled).apply()
-        _state.update {
-            it.copy(
-                useSwappy = enabled,
-                toastText = "Saved — note: Swappy is not linked in this build yet",
-            )
-        }
+        _state.update { it.copy(useSwappy = enabled) }
     }
 
     fun setGfxDirect(enabled: Boolean) {
@@ -298,7 +293,7 @@ class ElinLauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun setBepInExEnabled(enabled: Boolean) {
         prefs().edit().putBoolean(NativeLaunch.KEY_NATIVE_BEPINEX, enabled).apply()
         val msg = if (enabled && !_state.value.hasBepInExPreloader) {
-            "Saved — no Doorstop preloader DLL found yet in Elin/BepInEx/core"
+            "Saved — no compatible preloader DLL found in Elin/BepInEx/core"
         } else null
         _state.update { it.copy(bepInExEnabled = enabled, toastText = msg) }
     }

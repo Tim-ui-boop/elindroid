@@ -54,6 +54,9 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
     private View overlay;
     private NativeControlsOverlay controlsOverlay;
     private NativeControlsEditor controlsEditor;
+    private android.widget.EditText imeSink;
+    private boolean imeUpdating;
+    private boolean imeIcHandled;
     private boolean softKeyboardShown;
 
     private static NativeUnityActivity current;
@@ -111,6 +114,7 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
                 controlsEditor = new NativeControlsEditor(this, root, controlsOverlay);
             }
         }
+        setupImeSink(root);
         keepScreenOn();
         hideSystemBars();   // after setContentView: the decor view / insets controller now exist
         // Unity extracts its IL2CPP resources before il2cpp_init. il2mono does not use their
@@ -386,17 +390,194 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
     public static final String ACTION_SOFT_KEYBOARD = "ACTION_SOFT_KEYBOARD";
 
     /**
+     * Hidden 1×1 EditText that gives Android's IME a real InputConnection so commitText(),
+     * backspace, swipe typing, and enter all reach Elin's InputField / TMP_InputField via
+     * NativeTouchOverlay -> pad.c (Event.PopEvent + Input.inputString).
+     */
+    private void setupImeSink(FrameLayout root) {
+        final String SENTINEL = "\u200B";
+        imeSink = new android.widget.EditText(this) {
+            @Override
+            public android.view.inputmethod.InputConnection onCreateInputConnection(
+                    android.view.inputmethod.EditorInfo outAttrs) {
+                android.view.inputmethod.InputConnection base = super.onCreateInputConnection(outAttrs);
+                if (base == null) return null;
+                return new android.view.inputmethod.InputConnectionWrapper(base, true) {
+                    @Override
+                    public boolean commitText(CharSequence text, int newCursorPosition) {
+                        imeIcHandled = true;
+                        try {
+                            if (text != null && text.length() > 0 && overlay instanceof NativeTouchOverlay) {
+                                ((NativeTouchOverlay) overlay).handleCommittedText(text.toString());
+                            }
+                            resetImeSink(SENTINEL);
+                            return true;
+                        } finally {
+                            imeIcHandled = false;
+                        }
+                    }
+
+                    @Override
+                    public boolean setComposingText(CharSequence text, int newCursorPosition) {
+                        // Let the base EditText hold composing text so IME suggestions work cleanly;
+                        // final text is delivered via commitText(), finishComposingText(), or TextWatcher.
+                        return super.setComposingText(text, newCursorPosition);
+                    }
+
+                    @Override
+                    public boolean finishComposingText() {
+                        // Commit any word still sitting in the EditText when the IME finishes composing.
+                        imeIcHandled = true;
+                        try {
+                            if (imeSink != null && overlay instanceof NativeTouchOverlay) {
+                                String cur = imeSink.getText() != null ? imeSink.getText().toString() : "";
+                                if (cur.length() > SENTINEL.length() && cur.startsWith(SENTINEL)) {
+                                    ((NativeTouchOverlay) overlay).handleCommittedText(cur.substring(SENTINEL.length()));
+                                    resetImeSink(SENTINEL);
+                                }
+                            }
+                            return super.finishComposingText();
+                        } finally {
+                            imeIcHandled = false;
+                        }
+                    }
+
+                    @Override
+                    public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+                        imeIcHandled = true;
+                        try {
+                            if (beforeLength > 0 && overlay instanceof NativeTouchOverlay) {
+                                NativeTouchOverlay nto = (NativeTouchOverlay) overlay;
+                                for (int i = 0; i < beforeLength; i++) {
+                                    nto.sendVirtualKey(8, true);
+                                    nto.sendVirtualKey(8, false);
+                                }
+                            }
+                            resetImeSink(SENTINEL);
+                            return true;
+                        } finally {
+                            imeIcHandled = false;
+                        }
+                    }
+
+                    @Override
+                    public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
+                        return deleteSurroundingText(beforeLength, afterLength);
+                    }
+
+                    @Override
+                    public boolean sendKeyEvent(KeyEvent event) {
+                        if (overlay instanceof View.OnKeyListener
+                                && ((View.OnKeyListener) overlay).onKey(overlay, event.getKeyCode(), event)) {
+                            return true;
+                        }
+                        return super.sendKeyEvent(event);
+                    }
+                };
+            }
+        };
+        imeSink.setSingleLine(true);
+        imeSink.setImeOptions(
+                android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        imeSink.setInputType(
+                android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        imeSink.setBackgroundColor(0x00000000);
+        imeSink.setTextColor(0x00000000);
+        imeSink.setCursorVisible(false);
+        imeSink.setHighlightColor(0x00000000);
+        imeSink.setFocusable(true);
+        imeSink.setFocusableInTouchMode(true);
+        imeSink.setVisibility(View.VISIBLE);
+        imeSink.setAlpha(0f);
+        imeUpdating = true;
+        imeSink.setText(SENTINEL);
+        imeSink.setSelection(SENTINEL.length());
+        imeUpdating = false;
+        imeSink.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                    || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_GO
+                    || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                    || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+                    || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_NEXT) {
+                if (overlay instanceof NativeTouchOverlay) {
+                    NativeTouchOverlay nto = (NativeTouchOverlay) overlay;
+                    nto.sendVirtualKey(13, true);
+                    nto.sendVirtualKey(13, false);
+                }
+                hideSoftKeyboard();
+                return true;
+            }
+            return false;
+        });
+        imeSink.setOnKeyListener((v, keyCode, event) -> {
+            if (overlay instanceof View.OnKeyListener
+                    && ((View.OnKeyListener) overlay).onKey(overlay, keyCode, event)) {
+                return true;
+            }
+            return false;
+        });
+        imeSink.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            // Fallback for keyboards that mutate Editable directly instead of calling commitText.
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (imeUpdating || imeIcHandled || !(overlay instanceof NativeTouchOverlay)) return;
+                String cur = s.toString();
+                if (cur.equals(SENTINEL)) return;
+                if (cur.isEmpty()) {
+                    NativeTouchOverlay nto = (NativeTouchOverlay) overlay;
+                    nto.sendVirtualKey(8, true);
+                    nto.sendVirtualKey(8, false);
+                    resetImeSink(SENTINEL);
+                } else if (cur.length() > SENTINEL.length() && cur.startsWith(SENTINEL)) {
+                    String added = cur.substring(SENTINEL.length());
+                    // Wait while the IME is still composing a word.
+                    int compStart = android.view.inputmethod.BaseInputConnection.getComposingSpanStart(s);
+                    int compEnd = android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(s);
+                    if (compStart == -1 && compEnd == -1) {
+                        ((NativeTouchOverlay) overlay).handleCommittedText(added);
+                        resetImeSink(SENTINEL);
+                    }
+                } else if (!cur.startsWith(SENTINEL)) {
+                    ((NativeTouchOverlay) overlay).handleCommittedText(cur);
+                    resetImeSink(SENTINEL);
+                }
+            }
+        });
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(1, 1);
+        root.addView(imeSink, lp);
+    }
+
+    private void resetImeSink(final String sentinel) {
+        if (imeSink == null) return;
+        imeSink.post(() -> {
+            if (imeSink == null) return;
+            imeUpdating = true;
+            imeSink.setText(sentinel);
+            imeSink.setSelection(sentinel.length());
+            imeUpdating = false;
+        });
+    }
+
+    /**
      * Shows or hides Android's soft keyboard for Elin's in-game search bars / text fields.
-     * Unity's Windows-built player never opens TouchScreenKeyboard on its own, so we toggle
-     * the system IME against the focused UnityPlayer view (key events flow through dispatchKeyEvent
-     * into NativeTouchOverlay -> il2mono's virtual keyboard / Input.inputString).
+     * Focuses the hidden EditText sink so modern IMEs commit text reliably over InputConnection.
      */
     private void hideSoftKeyboard() {
         android.view.inputmethod.InputMethodManager imm =
                 (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null && mUnityPlayer != null) {
-            imm.hideSoftInputFromWindow(mUnityPlayer.getWindowToken(), 0);
+        if (imm != null) {
+            View target = imeSink != null ? imeSink : mUnityPlayer;
+            if (target != null && target.getWindowToken() != null) {
+                imm.hideSoftInputFromWindow(target.getWindowToken(), 0);
+            }
         }
+        if (imeSink != null) imeSink.clearFocus();
+        if (mUnityPlayer != null) mUnityPlayer.requestFocus();
         softKeyboardShown = false;
         hideSystemBars();
     }
@@ -408,11 +589,15 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
         if (softKeyboardShown) {
             hideSoftKeyboard();
         } else {
-            mUnityPlayer.requestFocus();
-            // SHOW_FORCED guarantees the IME appears even when the host view has no EditText editor.
-            imm.showSoftInput(mUnityPlayer, android.view.inputmethod.InputMethodManager.SHOW_FORCED);
-            imm.toggleSoftInput(android.view.inputmethod.InputMethodManager.SHOW_FORCED, 0);
+            final View target = imeSink != null ? imeSink : mUnityPlayer;
+            resetImeSink("\u200B");
+            target.requestFocus();
+            target.post(() -> {
+                target.requestFocus();
+                imm.showSoftInput(target, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            });
             softKeyboardShown = true;
+            Log.i(TAG, "soft keyboard requested via hidden EditText IME sink");
         }
     }
 
@@ -433,6 +618,14 @@ public class NativeUnityActivity extends Activity implements IUnityPlayerLifecyc
                 return true;
             }
             return mUnityPlayer.injectEvent(event);
+        }
+        // Let the hidden EditText handle soft-keyboard keys, but intercept Back to close the keyboard cleanly.
+        if (softKeyboardShown && imeSink != null && imeSink.hasFocus()) {
+            if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                hideSoftKeyboard();
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
         }
         if (overlay instanceof View.OnKeyListener
                 && ((View.OnKeyListener) overlay).onKey(overlay, event.getKeyCode(), event)) return true;

@@ -269,13 +269,22 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
         return true;
     }
 
-    /** Sends committed text (e.g. from Android's soft keyboard) into Unity's Input.inputString. */
+    /** Sends committed text (e.g. from Android's soft keyboard) into Unity's Event.PopEvent + Input.inputString. */
     public boolean handleCommittedText(String text) {
         if (text == null || text.isEmpty() || !ensureNative()) return false;
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
-            if (c >= 32 && c <= 126 || c == '\b' || c == '\r' || c == '\n' || c == '\t') {
-                nativeInputChar(c == '\n' ? '\r' : c);
+            if (c == '\b') {
+                nativeKey(8, true);
+                nativeKey(8, false);
+            } else if (c == '\r' || c == '\n') {
+                nativeKey(13, true);
+                nativeKey(13, false);
+            } else if (c == '\t') {
+                nativeKey(9, true);
+                nativeKey(9, false);
+            } else if (c >= 32) {
+                nativeInputChar(c);
             }
         }
         return true;
@@ -285,9 +294,9 @@ public class NativeTouchOverlay extends View implements View.OnKeyListener, View
     public boolean onKey(View v, int keyCode, KeyEvent event) {
         if (host == null) return false;
         int action = event.getAction();
-        // Capture shifted/symbol characters from Android's soft keyboard directly for Input.inputString.
+        // Capture shifted/symbol/unicode characters from Android's soft keyboard directly.
         int uni = event.getUnicodeChar();
-        boolean isPrintable = uni >= 32 && uni <= 126;
+        boolean isPrintable = uni >= 32 && uni <= 0xFFFF;
         int uk = androidKeyCodeToUnity(keyCode);
         if (uk > 0 && ensureNative()) {
             if (action == KeyEvent.ACTION_DOWN) {

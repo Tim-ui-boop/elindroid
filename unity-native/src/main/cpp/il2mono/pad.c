@@ -341,6 +341,10 @@ typedef uint8_t (*GetKeyIntFn)(int32_t key);
 typedef uint8_t (*GetKeyStringFn)(void* mono_str);
 typedef uint8_t (*GetAnyKeyFn)(void);
 typedef void* (*GetInputStringFn)(void);
+typedef uint8_t (*EventPopFn)(void* out_event);
+typedef int32_t (*EventGetCountFn)(void);
+typedef void (*EventSetIntFn)(void* evt, int32_t value);
+typedef void (*EventSetCharFn)(void* evt, uint16_t value);
 
 static GetFrameCountFn g_orig_get_frame_count;
 static GetScreenDimFn g_orig_get_screen_width;
@@ -361,6 +365,29 @@ static GetKeyStringFn g_orig_get_key_up_str;
 static GetAnyKeyFn g_orig_get_any_key;
 static GetAnyKeyFn g_orig_get_any_key_down;
 static GetInputStringFn g_orig_get_input_string;
+static EventPopFn g_orig_event_pop;
+static EventGetCountFn g_orig_event_get_count;
+static EventSetIntFn g_orig_event_set_type;
+static EventSetIntFn g_orig_event_set_modifiers;
+static EventSetCharFn g_orig_event_set_character;
+static EventSetCharFn g_orig_event_set_key_code;
+
+// Synthetic UnityEngine.Event queue (consumed by UGUI InputField & TMP_InputField via Event.PopEvent).
+#define VEVENT_CAP 256
+#define VEVENT_TYPE_KEY_DOWN 4
+#define VEVENT_TYPE_KEY_UP 5
+#define VEVENT_MOD_SHIFT 1
+#define VEVENT_MOD_CTRL 2
+#define VEVENT_MOD_ALT 4
+#define VEVENT_MOD_CMD 8
+
+typedef struct
+{
+    int32_t type;
+    int32_t modifiers;
+    uint16_t character;
+    uint16_t key_code;
+} VEventItem;
 
 typedef struct
 {
@@ -397,6 +424,12 @@ typedef struct
     unsigned input_str_pending_len;
     char input_str_frame[VKEY_STR_CAP];
     unsigned input_str_frame_len;
+
+    // Synthetic Event.PopEvent queue for UGUI InputField & TMP_InputField.
+    VEventItem ev_q[VEVENT_CAP];
+    unsigned ev_head;
+    unsigned ev_count;
+    unsigned log_ev_count;
 
     unsigned log_poll_count;
     unsigned log_edge_count;
@@ -543,6 +576,98 @@ static void vkey_push_input_char_locked(char ch)
     if (!ch || g_vmouse.input_str_pending_len + 1 >= VKEY_STR_CAP) return;
     g_vmouse.input_str_pending[g_vmouse.input_str_pending_len++] = ch;
     g_vmouse.input_str_pending[g_vmouse.input_str_pending_len] = '\0';
+}
+
+static void vkey_push_input_utf16_locked(uint16_t ch)
+{
+    if (ch == 0) return;
+    if (ch < 0x80)
+    {
+        vkey_push_input_char_locked((char)ch);
+        return;
+    }
+    if (ch < 0x800)
+    {
+        if (g_vmouse.input_str_pending_len + 2 >= VKEY_STR_CAP) return;
+        g_vmouse.input_str_pending[g_vmouse.input_str_pending_len++] = (char)(0xC0 | (ch >> 6));
+        g_vmouse.input_str_pending[g_vmouse.input_str_pending_len++] = (char)(0x80 | (ch & 0x3F));
+        g_vmouse.input_str_pending[g_vmouse.input_str_pending_len] = '\0';
+        return;
+    }
+    if (g_vmouse.input_str_pending_len + 3 >= VKEY_STR_CAP) return;
+    g_vmouse.input_str_pending[g_vmouse.input_str_pending_len++] = (char)(0xE0 | (ch >> 12));
+    g_vmouse.input_str_pending[g_vmouse.input_str_pending_len++] = (char)(0x80 | ((ch >> 6) & 0x3F));
+    g_vmouse.input_str_pending[g_vmouse.input_str_pending_len++] = (char)(0x80 | (ch & 0x3F));
+    g_vmouse.input_str_pending[g_vmouse.input_str_pending_len] = '\0';
+}
+
+static int32_t vkey_current_modifiers_locked(void)
+{
+    int32_t mods = 0;
+    if (g_vmouse.key_held[304] || g_vmouse.key_held[303]) mods |= VEVENT_MOD_SHIFT;
+    if (g_vmouse.key_held[306] || g_vmouse.key_held[305]) mods |= VEVENT_MOD_CTRL;
+    if (g_vmouse.key_held[308] || g_vmouse.key_held[307]) mods |= VEVENT_MOD_ALT;
+    if (g_vmouse.key_held[310] || g_vmouse.key_held[309]) mods |= VEVENT_MOD_CMD;
+    return mods;
+}
+
+static void vevent_push_locked(int32_t type, int32_t modifiers, uint16_t character, uint16_t key_code)
+{
+    if (g_vmouse.ev_count >= VEVENT_CAP)
+    {
+        g_vmouse.ev_head = (g_vmouse.ev_head + 1) % VEVENT_CAP;
+        g_vmouse.ev_count--;
+    }
+    unsigned tail = (g_vmouse.ev_head + g_vmouse.ev_count) % VEVENT_CAP;
+    g_vmouse.ev_q[tail].type = type;
+    g_vmouse.ev_q[tail].modifiers = modifiers;
+    g_vmouse.ev_q[tail].character = character;
+    g_vmouse.ev_q[tail].key_code = key_code;
+    g_vmouse.ev_count++;
+}
+
+static uint16_t input_char_to_keycode(uint16_t ch, bool* out_shifted)
+{
+    if (out_shifted) *out_shifted = false;
+    if (ch >= 'a' && ch <= 'z') return ch;
+    if (ch >= 'A' && ch <= 'Z')
+    {
+        if (out_shifted) *out_shifted = true;
+        return (uint16_t)(ch + ('a' - 'A'));
+    }
+    if (ch >= '0' && ch <= '9') return ch;
+    switch (ch)
+    {
+        case '\b': return 8;
+        case '\t': return 9;
+        case '\r':
+        case '\n': return 13;
+        case ' ': return 32;
+        case '_': if (out_shifted) *out_shifted = true; return 45;
+        case '+': if (out_shifted) *out_shifted = true; return 61;
+        case '{': if (out_shifted) *out_shifted = true; return 91;
+        case '}': if (out_shifted) *out_shifted = true; return 93;
+        case '|': if (out_shifted) *out_shifted = true; return 92;
+        case ':': if (out_shifted) *out_shifted = true; return 59;
+        case '"': if (out_shifted) *out_shifted = true; return 39;
+        case '~': if (out_shifted) *out_shifted = true; return 96;
+        case '<': if (out_shifted) *out_shifted = true; return 44;
+        case '>': if (out_shifted) *out_shifted = true; return 46;
+        case '?': if (out_shifted) *out_shifted = true; return 47;
+        case '!': if (out_shifted) *out_shifted = true; return '1';
+        case '@': if (out_shifted) *out_shifted = true; return '2';
+        case '#': if (out_shifted) *out_shifted = true; return '3';
+        case '$': if (out_shifted) *out_shifted = true; return '4';
+        case '%': if (out_shifted) *out_shifted = true; return '5';
+        case '^': if (out_shifted) *out_shifted = true; return '6';
+        case '&': if (out_shifted) *out_shifted = true; return '7';
+        case '*': if (out_shifted) *out_shifted = true; return '8';
+        case '(': if (out_shifted) *out_shifted = true; return '9';
+        case ')': if (out_shifted) *out_shifted = true; return '0';
+        default:
+            if (ch >= 33 && ch <= 126) return ch;
+            return 0;
+    }
 }
 
 static void vkey_push_edge_locked(int32_t key, bool down)
@@ -922,6 +1047,56 @@ static void* vkey_get_input_string(void)
     return orig;
 }
 
+static int32_t vevent_get_count(void)
+{
+    int32_t orig = g_orig_event_get_count ? g_orig_event_get_count() : 0;
+    pthread_mutex_lock(&g_vmouse_lock);
+    int32_t virt = (int32_t)g_vmouse.ev_count;
+    pthread_mutex_unlock(&g_vmouse_lock);
+    return orig + virt;
+}
+
+static uint8_t vevent_pop(void* out_event)
+{
+    // Drain synthetic keyboard events first so UGUI InputField / TMP_InputField see them immediately.
+    if (out_event && g_orig_event_set_type && g_orig_event_set_modifiers
+        && g_orig_event_set_character && g_orig_event_set_key_code)
+    {
+        VEventItem item;
+        bool has_item = false;
+        unsigned log_n = 0;
+        pthread_mutex_lock(&g_vmouse_lock);
+        if (g_vmouse.ev_count > 0)
+        {
+            item = g_vmouse.ev_q[g_vmouse.ev_head];
+            g_vmouse.ev_head = (g_vmouse.ev_head + 1) % VEVENT_CAP;
+            g_vmouse.ev_count--;
+            has_item = true;
+            if (g_vmouse.log_ev_count < 80)
+            {
+                g_vmouse.log_ev_count++;
+                log_n = g_vmouse.log_ev_count;
+            }
+        }
+        pthread_mutex_unlock(&g_vmouse_lock);
+
+        if (has_item)
+        {
+            g_orig_event_set_type(out_event, item.type);
+            g_orig_event_set_modifiers(out_event, item.modifiers);
+            g_orig_event_set_character(out_event, item.character);
+            g_orig_event_set_key_code(out_event, item.key_code);
+            if (log_n > 0)
+            {
+                LOGI("vevent pop #%u type=%d mods=%d ch=0x%04x key=%u",
+                     log_n, item.type, item.modifiers, (unsigned)item.character, (unsigned)item.key_code);
+            }
+            return 1;
+        }
+    }
+    return g_orig_event_pop ? (g_orig_event_pop(out_event) ? 1 : 0) : 0;
+}
+
 const void* il2mono_mouse_override_icall(const char* name, const void* method)
 {
     if (!strcmp(name, "UnityEngine.Time::get_frameCount"))
@@ -1038,6 +1213,42 @@ const void* il2mono_mouse_override_icall(const char* name, const void* method)
         LOGI("icall override: %s -> virtual keyboard", name);
         return (const void*)vkey_get_input_string;
     }
+    if (!strcmp(name, "UnityEngine.Event::GetEventCount"))
+    {
+        g_orig_event_get_count = (EventGetCountFn)method;
+        LOGI("icall override: %s -> virtual keyboard events", name);
+        return (const void*)vevent_get_count;
+    }
+    if (!strcmp(name, "UnityEngine.Event::PopEvent"))
+    {
+        g_orig_event_pop = (EventPopFn)method;
+        LOGI("icall override: %s -> virtual keyboard events", name);
+        return (const void*)vevent_pop;
+    }
+    if (!strcmp(name, "UnityEngine.Event::set_type"))
+    {
+        g_orig_event_set_type = (EventSetIntFn)method;
+        LOGI("icall capture: %s", name);
+        return method;
+    }
+    if (!strcmp(name, "UnityEngine.Event::set_modifiers"))
+    {
+        g_orig_event_set_modifiers = (EventSetIntFn)method;
+        LOGI("icall capture: %s", name);
+        return method;
+    }
+    if (!strcmp(name, "UnityEngine.Event::set_character"))
+    {
+        g_orig_event_set_character = (EventSetCharFn)method;
+        LOGI("icall capture: %s", name);
+        return method;
+    }
+    if (!strcmp(name, "UnityEngine.Event::set_keyCode"))
+    {
+        g_orig_event_set_key_code = (EventSetCharFn)method;
+        LOGI("icall capture: %s", name);
+        return method;
+    }
     return method;
 }
 
@@ -1088,11 +1299,17 @@ IL2MONO_API void JNICALL Java_com_elindroid_nativeunity_NativeTouchOverlay_nativ
     pthread_mutex_lock(&g_vmouse_lock);
     g_vmouse.touch_active = true;
     vkey_push_edge_locked((int32_t)unityKeyCode, down != 0);
+    int32_t mods = vkey_current_modifiers_locked();
     if (down)
     {
-        bool shifted = g_vmouse.key_held[304] || g_vmouse.key_held[303];
+        bool shifted = (mods & VEVENT_MOD_SHIFT) != 0;
         char ch = keycode_to_input_char((int32_t)unityKeyCode, shifted);
         if (ch) vkey_push_input_char_locked(ch);
+        vevent_push_locked(VEVENT_TYPE_KEY_DOWN, mods, (uint16_t)(unsigned char)ch, (uint16_t)unityKeyCode);
+    }
+    else
+    {
+        vevent_push_locked(VEVENT_TYPE_KEY_UP, mods, 0, (uint16_t)unityKeyCode);
     }
     pthread_mutex_unlock(&g_vmouse_lock);
 }
@@ -1100,10 +1317,17 @@ IL2MONO_API void JNICALL Java_com_elindroid_nativeunity_NativeTouchOverlay_nativ
 IL2MONO_API void JNICALL Java_com_elindroid_nativeunity_NativeTouchOverlay_nativeInputChar(
     JNIEnv* env, jclass cls, jint ch)
 {
-    if (ch <= 0 || ch > 127) return;
+    if (ch <= 0 || ch > 0xFFFF) return;
+    uint16_t u16 = (uint16_t)ch;
     pthread_mutex_lock(&g_vmouse_lock);
     g_vmouse.touch_active = true;
-    vkey_push_input_char_locked((char)ch);
+    vkey_push_input_utf16_locked(u16);
+    bool shifted = false;
+    uint16_t kc = input_char_to_keycode(u16, &shifted);
+    int32_t mods = vkey_current_modifiers_locked() | (shifted ? VEVENT_MOD_SHIFT : 0);
+    // UGUI InputField / TMP_InputField consume KeyDown events via Event.PopEvent().
+    vevent_push_locked(VEVENT_TYPE_KEY_DOWN, mods, u16, kc);
+    vevent_push_locked(VEVENT_TYPE_KEY_UP, mods, 0, kc);
     pthread_mutex_unlock(&g_vmouse_lock);
 }
 

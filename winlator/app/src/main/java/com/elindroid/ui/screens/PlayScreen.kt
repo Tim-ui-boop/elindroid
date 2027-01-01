@@ -131,7 +131,7 @@ fun PlayScreen(
 
         if (state.gamePath != null && !state.hasVulkanShaders) {
             WarningBanner(
-                text = "This copy still appears to have PC Direct3D11 shaders. Run the Vulkan shader converter before launching on Native Unity.",
+                text = "This folder still has PC (Direct3D 11) shaders. Convert them to Vulkan shaders before launching.",
                 isError = true,
             )
         }
@@ -275,9 +275,6 @@ fun PlayScreen(
                     label = if (state.bepInExEnabled && state.hasBepInExPreloader) "Mods: On" else "Mods: Off",
                     tone = if (state.bepInExEnabled && state.hasBepInExPreloader) ChipTone.ACCENT else ChipTone.NEUTRAL,
                 )
-                if (!state.useSwappy) {
-                    StatusChip("Swappy: Unwired", ChipTone.WARNING)
-                }
             }
         }
 
@@ -352,10 +349,10 @@ fun PlayScreen(
             }
         }
 
-        // Subtle note pointing users to the Settings tab for unwired / Wine-only warnings.
+        // Quiet footer hint on native-only builds without noisy dev jargon.
         if (!state.hasWineRuntime) {
             Text(
-                text = "Native-only build: legacy Wine/Proton options do not apply here. See Settings for status badges on each option.",
+                text = "Runs natively on Android Vulkan. Settings apply on your next launch.",
                 style = MaterialTheme.typography.bodySmall,
                 color = ElinColors.Muted,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),

@@ -37,7 +37,6 @@ object ElinLauncherComposeHost {
                     onToggleLetterbox = viewModel::setLetterbox169,
                     onSelectMipmap = viewModel::setTextureMipmapLimit,
                     onSelectFps = viewModel::setFpsCap,
-                    onToggleSwappy = viewModel::setUseSwappy,
                     onToggleGfxDirect = viewModel::setGfxDirect,
                     onSelectDriverMode = viewModel::setVulkanDriverMode,
                     onSelectBcMode = viewModel::setBcConvertMode,

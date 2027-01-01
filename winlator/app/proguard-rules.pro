@@ -6,6 +6,10 @@
 -keep class com.elindroid.** { *; }
 -keepclassmembers class * { native <methods>; }
 
+# Keep Compose / Kotlin metadata warnings quiet when minifying release builds.
+-dontwarn kotlin.**
+-dontwarn kotlinx.coroutines.**
+
 # Unity's player classes (unity-classes.jar) and Android Game SDK helpers are looked up by libunity
 # through JNI during JNI_OnLoad and runtime (e.g. bitter.jnibridge.JNIBridge, org.fmod.FMODAudioDevice).
 -keep class com.unity3d.player.** { *; }

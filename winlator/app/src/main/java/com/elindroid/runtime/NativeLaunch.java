@@ -40,6 +40,21 @@ public final class NativeLaunch {
     public static final String EXTRA_DATA_ARCHIVE = "elindroid.dataArchive";
     public static final String EXTRA_ENV = "elindroid.env";
     public static final String EXTRA_OVERLAY = "elindroid.overlay";
+    public static final String EXTRA_BOX_ASPECT = "elindroid.boxAspect";
+    /** SharedPreferences keys for the native launcher UI (mirrors com.elindroid.nativeunity prefs where shared). */
+    public static final String PREFS_NAME = "elindroid";
+    public static final String PREFS_NATIVE_CONTROLS = "elindroid_native_controls";
+    public static final String KEY_OVERLAY_VISIBLE = "overlay_visible";
+    public static final String KEY_NATIVE_RESOLUTION = "nativeResolutionMode";
+    public static final String KEY_NATIVE_LETTERBOX = "nativeLetterbox169";
+    public static final String KEY_NATIVE_MIPMAP_LIMIT = "nativeTextureMipmapLimit";
+    public static final String KEY_NATIVE_FPS_CAP = "nativeFpsCap";
+    public static final String KEY_NATIVE_USE_SWAPPY = "nativeUseSwappy";
+    public static final String KEY_NATIVE_GFX_DIRECT = "nativeGfxDirect";
+    public static final String KEY_NATIVE_VULKAN_DRIVER_MODE = "nativeVulkanDriverMode";
+    public static final String KEY_NATIVE_BC_CONVERT = "nativeBcConvertMode";
+    public static final String KEY_NATIVE_BEPINEX = "nativeBepInExEnabled";
+    public static final String KEY_NATIVE_DIAG = "nativeDiagLogging";
     /** Where the player finds its own files in the APK (the parsed asset folder "bin/Data"). */
     private static final String PLAYER_ASSETS = "bin/Data";
     /** Android UnityEngine modules + Unix BCL copied out of the APK, over the game's Windows copies. */
@@ -50,6 +65,7 @@ public final class NativeLaunch {
     private static final String MONO_CONFIG_SOURCE = "MonoBleedingEdge/etc";
     /** Render width cap for the player surface (the screen's landscape size, shrunk to this width). */
     private static final int MAX_RENDER_WIDTH = 1600;
+    private static final float ASPECT_16_9 = 16f / 9f;
 
     public interface Progress {
         void update(String text);
@@ -98,8 +114,53 @@ public final class NativeLaunch {
         // The game's managed code sees the desktop player it was built for (2 = WindowsPlayer).
         env.add("ELINDROID_RUNTIME_PLATFORM=2");
         env.add("ELINDROID_IL2MONO_EXE_CONFIG=Elin.exe.config");
-        int[] size = renderSize(context);
+        android.content.SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        int[] size = renderSize(context, prefs);
         env.add("ELINDROID_RENDER_SIZE=" + size[0] + "x" + size[1]);
+
+        int fpsCap = prefs.getInt(KEY_NATIVE_FPS_CAP, 60);
+        if (fpsCap > 0) env.add("ELINDROID_FPS_CAP=" + fpsCap);
+
+        int mipmapLimit = prefs.getInt(KEY_NATIVE_MIPMAP_LIMIT, 0);
+        if (mipmapLimit > 0) env.add("ELINDROID_TEXTURE_MIPMAP_LIMIT=" + mipmapLimit);
+
+        // Note: swappy_switch.cpp is currently not linked in unity-native/CMakeLists.txt; still
+        // export the env var so it takes effect immediately once Swappy is enabled.
+        if (!prefs.getBoolean(KEY_NATIVE_USE_SWAPPY, true)) {
+            env.add("ELINDROID_NO_SWAPPY=1");
+        }
+
+        String bcMode = prefs.getString(KEY_NATIVE_BC_CONVERT, "auto");
+        if ("on".equals(bcMode)) env.add("ELINDROID_BC_CONVERT=1");
+        else if ("off".equals(bcMode)) env.add("ELINDROID_BC_CONVERT=0");
+
+        if (prefs.getBoolean(KEY_NATIVE_DIAG, false)) {
+            env.add("ELINDROID_DIAG=1");
+        }
+
+        // Custom Turnip driver HAL (if selected and installed with an HMI entry point).
+        if ("custom".equals(prefs.getString(KEY_NATIVE_VULKAN_DRIVER_MODE, "system"))) {
+            File customSo = resolveCustomDriverSo(context);
+            if (customSo != null && customSo.isFile()) {
+                env.add("ELINDROID_VULKAN_DRIVER=" + customSo.getAbsolutePath());
+                Log.i(TAG, "using custom Vulkan driver: " + customSo);
+            } else {
+                Log.w(TAG, "custom Vulkan driver selected but not found on disk; falling back to system driver");
+            }
+        }
+
+        // Optional BepInEx preloader (only when enabled AND the DLL is actually present).
+        if (prefs.getBoolean(KEY_NATIVE_BEPINEX, false)) {
+            File preloader = findBepInExPreloader(gameDir);
+            if (preloader != null) {
+                env.add("ELINDROID_BEPINEX_PRELOADER=" + preloader.getAbsolutePath());
+                env.add("DOORSTOP_PROCESS_PATH=" + new File(gameDir, ElinRuntime.GAME_EXE).getAbsolutePath());
+                Log.i(TAG, "BepInEx preloader enabled: " + preloader);
+            } else {
+                Log.w(TAG, "BepInEx enabled but no Doorstop preloader DLL found under " + gameDir);
+            }
+        }
+
         String version = gameVersion(gameDir);
         if (version != null) env.add("ELINDROID_GAME_VERSION=" + version);
 
@@ -108,6 +169,9 @@ public final class NativeLaunch {
         intent.setClassName(context.getPackageName(), ACTIVITY);
         intent.putExtra(EXTRA_DATA_ARCHIVE, archive.getAbsolutePath());
         intent.putExtra(EXTRA_ENV, env.toArray(new String[0]));
+        if (prefs.getBoolean(KEY_NATIVE_LETTERBOX, false)) {
+            intent.putExtra(EXTRA_BOX_ASPECT, ASPECT_16_9);
+        }
         // Unity reads its command line from the "unity" extra. Elin's PC data contains no GLES
         // shaders and BuildSettings lists Direct3D11 (2) instead of Vulkan (21), so pass both
         // -force-vulkan and -force-gfx-without-build (otherwise Unity logs
@@ -115,6 +179,9 @@ public final class NativeLaunch {
         // Optional test arguments use commas for spaces, e.g.
         // ELINDROID_UNITY_ARGS=-force-gfx-direct,-vulkan-disable-secondary-commandbuffers
         StringBuilder unityArgs = new StringBuilder("-force-vulkan -force-gfx-without-build");
+        if (prefs.getBoolean(KEY_NATIVE_GFX_DIRECT, false)) {
+            unityArgs.append(" -force-gfx-direct");
+        }
         for (String e : env) {
             if (e.startsWith("ELINDROID_UNITY_ARGS=")) {
                 String args = e.substring("ELINDROID_UNITY_ARGS=".length()).replace(',', ' ').trim();
@@ -130,16 +197,111 @@ public final class NativeLaunch {
 
     // ---- environment helpers ------------------------------------------------------------------
 
-    /** The screen's landscape size, shrunk to MAX_RENDER_WIDTH keeping the aspect. */
-    private static int[] renderSize(Context context) {
+    /** The configured render size, or the screen's landscape size shrunk to MAX_RENDER_WIDTH. */
+    private static int[] renderSize(Context context, android.content.SharedPreferences prefs) {
+        String mode = prefs.getString(KEY_NATIVE_RESOLUTION, "balanced");
+        if ("720p".equals(mode)) return new int[] { 1280, 720 };
         android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
         int w = Math.max(dm.widthPixels, dm.heightPixels);
         int h = Math.min(dm.widthPixels, dm.heightPixels);
+        if ("native".equals(mode)) return new int[] { w, h };
         if (w > MAX_RENDER_WIDTH) {
             h = Math.round(h * (MAX_RENDER_WIDTH / (float) w));
             w = MAX_RENDER_WIDTH;
         }
         return new int[] { w, h };
+    }
+
+    /** Returns the custom Vulkan driver .so if one has been imported and extracted. */
+    private static File resolveCustomDriverSo(Context context) {
+        try {
+            if (DriverManager.hasDriver(context) && !DriverManager.isInstalled(context)) {
+                DriverManager.install(context);
+            }
+            File dir = DriverManager.driverDir(context);
+            String libName = DriverManager.driverLibraryName(context);
+            File so = new File(dir, libName);
+            return so.isFile() ? so : null;
+        } catch (Exception e) {
+            Log.w(TAG, "could not prepare custom Vulkan driver", e);
+            return null;
+        }
+    }
+
+    /** Finds a BepInEx Doorstop preloader DLL if installed in the game folder. */
+    public static File findBepInExPreloader(File gameDir) {
+        if (gameDir == null) return null;
+        File[] candidates = new File[] {
+            new File(gameDir, "BepInEx/core/BepInEx.Unity.Mono.Preloader.dll"),
+            new File(gameDir, "BepInEx/core/BepInEx.Preloader.Unity.dll"),
+            new File(gameDir, "BepInEx/core/BepInEx.Preloader.dll"),
+            new File(gameDir, "BepInEx/core/BepInEx.Preloader.Core.dll")
+        };
+        for (File c : candidates) {
+            if (c.isFile()) return c;
+        }
+        return null;
+    }
+
+    /** Public helper for the launcher UI to show the game's version string. */
+    public static String readGameVersion(File gameDir) {
+        return gameDir == null ? null : gameVersion(gameDir);
+    }
+
+    /** Deletes data.zip.stamp so the next Play rebuilds the uncompressed Unity data archive. */
+    public static boolean invalidateDataCache(Context context) {
+        File stamp = new File(new File(context.getFilesDir(), "native_engine"), "data.zip.stamp");
+        return !stamp.exists() || stamp.delete();
+    }
+
+    /** Returns the approximate size of the cached data.zip archive in MB, or 0 if missing. */
+    public static long dataCacheSizeMb(Context context) {
+        File archive = new File(new File(context.getFilesDir(), "native_engine"), "data.zip");
+        return archive.isFile() ? (archive.length() >> 20) : 0L;
+    }
+
+    /** Quick header scan checking whether globalgamemanagers.assets appears to hold Vulkan (18) shaders. */
+    public static boolean hasVulkanShaders(File gameDir) {
+        if (gameDir == null) return false;
+        File assets = new File(new File(gameDir, DATA_DIR), "globalgamemanagers.assets");
+        if (!assets.isFile() || assets.length() > 4 * 1024 * 1024) return false;
+        try {
+            byte[] data = readFile(assets);
+            // Unity serialized platform id 18 (Vulkan) pair pattern (count=1, platform=18, offsets=1).
+            byte[] pat = new byte[] { 1, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0 };
+            for (int i = 0; i <= data.length - pat.length; i++) {
+                boolean match = true;
+                for (int j = 0; j < pat.length; j++) {
+                    if (data[i + j] != pat[j]) { match = false; break; }
+                }
+                if (match) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    /** True when the Wine runtime is bundled inside this APK (false on native-only CI builds). */
+    public static boolean hasWineRuntime(Context context) {
+        return ElinRuntime.bundledVersion(context) != null;
+    }
+
+    /** Resets all native launcher preferences to recommended defaults. */
+    public static void resetNativeDefaults(Context context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putString(KEY_NATIVE_RESOLUTION, "balanced")
+                .putBoolean(KEY_NATIVE_LETTERBOX, false)
+                .putInt(KEY_NATIVE_MIPMAP_LIMIT, 0)
+                .putInt(KEY_NATIVE_FPS_CAP, 60)
+                .putBoolean(KEY_NATIVE_USE_SWAPPY, true)
+                .putBoolean(KEY_NATIVE_GFX_DIRECT, false)
+                .putString(KEY_NATIVE_VULKAN_DRIVER_MODE, "system")
+                .putString(KEY_NATIVE_BC_CONVERT, "auto")
+                .putBoolean(KEY_NATIVE_BEPINEX, false)
+                .putBoolean(KEY_NATIVE_DIAG, false)
+                .apply();
+        context.getSharedPreferences(PREFS_NATIVE_CONTROLS, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_OVERLAY_VISIBLE, true)
+                .apply();
     }
 
     /** The game's own version (version.json "version"), for Application.version. */

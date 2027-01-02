@@ -4,8 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,12 +32,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.elindroid.ui.LauncherUiState
 import com.elindroid.ui.theme.ElinColors
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     state: LauncherUiState,
@@ -68,11 +67,9 @@ fun SettingsScreen(
         GlassCard {
             SectionHeader("DISPLAY & GRAPHICS")
 
-            SettingLabelWithBadge(
+            SettingLabel(
                 title = "Render Resolution",
                 subtitle = "Controls the internal Vulkan buffer size before scaling to the screen.",
-                badge = "Native",
-                tone = ChipTone.SUCCESS,
             )
             SegmentedPills(
                 options = listOf(
@@ -89,19 +86,15 @@ fun SettingsScreen(
             SwitchRow(
                 title = "16:9 Letterbox",
                 subtitle = "Centers Elin in a 16:9 frame with black side margins instead of filling ultrawide.",
-                badge = "Native",
-                badgeTone = ChipTone.SUCCESS,
                 checked = state.letterbox169,
                 onCheckedChange = onToggleLetterbox,
             )
 
             SettingDivider()
 
-            SettingLabelWithBadge(
+            SettingLabel(
                 title = "Texture Detail",
                 subtitle = "Drops the top mipmap levels to save RAM and reduce heat.",
-                badge = "Native",
-                tone = ChipTone.SUCCESS,
             )
             SegmentedPills(
                 options = listOf(
@@ -118,11 +111,9 @@ fun SettingsScreen(
         GlassCard {
             SectionHeader("PERFORMANCE & FRAME PACING")
 
-            SettingLabelWithBadge(
+            SettingLabel(
                 title = "Frame Rate Cap",
                 subtitle = "Sets Elin's targetFrameRate cap on Android (Unlimited = 120).",
-                badge = "Native",
-                tone = ChipTone.SUCCESS,
             )
             SegmentedPills(
                 options = listOf(
@@ -139,9 +130,7 @@ fun SettingsScreen(
 
             SwitchRow(
                 title = "Single-Thread Graphics",
-                subtitle = "Passes -force-gfx-direct. Can improve stability, usually slower.",
-                badge = "Native",
-                badgeTone = ChipTone.SUCCESS,
+                subtitle = "Runs rendering on one thread (Unity -force-gfx-direct). Can help stability on some GPUs, usually slower.",
                 checked = state.gfxDirect,
                 onCheckedChange = onToggleGfxDirect,
             )
@@ -151,11 +140,9 @@ fun SettingsScreen(
         GlassCard {
             SectionHeader("VULKAN DRIVER")
 
-            SettingLabelWithBadge(
+            SettingLabel(
                 title = "Driver Selection",
                 subtitle = "Choose the phone's built-in Adreno driver or an imported Turnip HAL package.",
-                badge = "Native",
-                tone = ChipTone.SUCCESS,
             )
             SegmentedPills(
                 options = listOf(
@@ -199,11 +186,9 @@ fun SettingsScreen(
 
             SettingDivider()
 
-            SettingLabelWithBadge(
+            SettingLabel(
                 title = "BC Texture Transcode",
                 subtitle = "Re-encodes PC BC textures to ETC2/EAC. Auto is recommended (Adreno 710 reads BC natively).",
-                badge = "Native",
-                tone = ChipTone.SUCCESS,
             )
             SegmentedPills(
                 options = listOf(
@@ -223,8 +208,6 @@ fun SettingsScreen(
             SwitchRow(
                 title = "Show Virtual Pad",
                 subtitle = "Displays the customizable on-screen buttons and D-pad over Elin.",
-                badge = "Native",
-                badgeTone = ChipTone.SUCCESS,
                 checked = state.overlayVisible,
                 onCheckedChange = onToggleOverlay,
             )
@@ -234,12 +217,10 @@ fun SettingsScreen(
             SwitchRow(
                 title = "BepInEx Mod Loader",
                 subtitle = if (state.hasBepInExPreloader) {
-                    "Preloader found: ${state.bepInExPreloaderName}"
+                    "Experimental. Preloader found: ${state.bepInExPreloaderName}"
                 } else {
-                    "No compatible preloader DLL found in Elin/BepInEx/core."
+                    "Experimental. No compatible preloader DLL found in Elin/BepInEx/core."
                 },
-                badge = "Experimental",
-                badgeTone = ChipTone.WARNING,
                 checked = state.bepInExEnabled,
                 onCheckedChange = onToggleBepInEx,
             )
@@ -260,8 +241,6 @@ fun SettingsScreen(
             SwitchRow(
                 title = "Diagnostics Logging",
                 subtitle = "Enables ELINDROID_DIAG=1 for per-second Vulkan counters and memory stats in logcat.",
-                badge = "Native",
-                badgeTone = ChipTone.SUCCESS,
                 checked = state.diagLogging,
                 onCheckedChange = onToggleDiag,
             )
@@ -285,6 +264,13 @@ fun SettingsScreen(
                 )
             }
 
+            val shortSizeLabel = if (state.dataCacheMb >= 1000) {
+                String.format(java.util.Locale.US, "Rebuild (%.1f GB)", state.dataCacheMb / 1024f)
+            } else if (state.dataCacheMb > 0) {
+                "Rebuild (${state.dataCacheMb} MB)"
+            } else {
+                "Rebuild Cache"
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -292,29 +278,39 @@ fun SettingsScreen(
                 OutlinedButton(
                     onClick = onRebuildCache,
                     shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp),
                 ) {
                     Icon(Icons.Outlined.Cached, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text(
-                        text = if (state.dataCacheMb > 0) "Rebuild (${state.dataCacheMb} MB)" else "Rebuild Cache",
+                        text = shortSizeLabel,
                         fontSize = 11.sp,
                         maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 OutlinedButton(
                     onClick = onResetDefaults,
                     shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = ElinColors.Foreground),
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp),
                 ) {
                     Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Reset Defaults", fontSize = 11.sp, maxLines = 1)
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Reset Defaults",
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -342,25 +338,16 @@ private fun SettingDivider() {
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SettingLabelWithBadge(
+private fun SettingLabel(
     title: String,
     subtitle: String,
-    badge: String,
-    tone: ChipTone,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-            )
-            StatusChip(label = badge, tone = tone)
-        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+        )
         Text(
             text = subtitle,
             style = MaterialTheme.typography.bodySmall,
@@ -368,13 +355,10 @@ private fun SettingLabelWithBadge(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SwitchRow(
     title: String,
     subtitle: String,
-    badge: String,
-    badgeTone: ChipTone,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
@@ -384,16 +368,10 @@ private fun SwitchRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                StatusChip(label = badge, tone = badgeTone)
-            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+            )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,

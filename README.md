@@ -12,10 +12,14 @@ text, or game code). Point it at your Elin folder on first launch, let it conver
 pack the game data once, and tap Play. Your original game folder stays safe, and your saves live
 separately inside app storage so updating Elin does not wipe them.
 
-> **Status: early / single-device playable.** ElinDroid has been tested end-to-end on one phone
-> (Snapdragon 6 Gen 1, Adreno 710, Android 14), where it runs gameplay, menus, saves, procedural
-> maps, touch/virtual controls, and the soft keyboard. Other phones and GPUs have not been tested
-> yet — see [Known Issues & Untested Areas](#known-issues--untested-areas).
+> **Status: early / single-device playable.** ElinDroid has only been tested end-to-end on **one
+> version of Elin (`EA 23.365` / `0.23.365.0` Nightly)** and **one phone** (Snapdragon 6 Gen 1,
+> Adreno 710, Android 14). Other Elin versions, phones, and GPUs have not been tested yet — see
+> [Known Issues & Untested Areas](#known-issues--untested-areas).
+>
+> **Updates are not guaranteed.** This project is built entirely on a phone with limited time and
+> resources, so please don't expect regular updates or fixes if something breaks on your device or
+> a newer Elin release.
 
 ## Features
 
@@ -44,8 +48,12 @@ separately inside app storage so updating Elin does not wipe them.
 - **Graphics:** Vulkan support. Converted shaders target **Vulkan 1.0 (SPIR-V 1.0)** as the
   baseline, and **Vulkan 1.1 or newer** is recommended. The APK does not block installs on older
   devices, though phones without Vulkan cannot render the game.
+- **Storage:** Around **2.5 GB of free space** (in addition to your Elin folder) for shader
+  conversion, shader backups, and the internal game data cache.
 - **Game files:** Your own extracted Windows copy of *Elin* (containing `Elin_Data/globalgamemanagers`).
-  Only Unity 2021.3.45f2 versions of Elin are supported without rebuilding the app.
+  Only **EA 23.365 (`0.23.365.0` Nightly)** has been tested. Other Unity 2021.3.45f2 versions of
+  Elin may work, though they are untested; versions on a different Unity engine build will not work
+  without rebuilding the app.
 
 ## Playing
 
@@ -141,6 +149,8 @@ written after backing up the originals.
 
 - **Virtual controller opacity bug:** Both global and per-button opacity sliders in the layout
   editor currently do not take effect visibly in-game.
+- **Single game version tested:** Only **Elin EA 23.365 (`0.23.365.0` Nightly)** has been tested.
+  Older or newer Elin updates may hit missing shaders, API changes, or other issues.
 - **Single-device testing only:** Gameplay has only been tested on a Snapdragon 6 Gen 1
   (Adreno 710, Android 14). Mali, PowerVR, Xclipse, and other Adreno GPUs are untested.
 - **BC → ETC2 texture transcoding untested:** Because the Adreno 710 reads PC BC textures

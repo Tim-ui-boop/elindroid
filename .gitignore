@@ -7,8 +7,8 @@ winlator/local.properties
 winlator/.idea/
 *.iml
 
-# Runtime archive: produced by tools/build-runtime.sh in CI, never committed.
-winlator/app/src/main/assets/elindroid/
+# Local agent / CI artifacts (never commit)
+.harness/
 
 # Signing material: only ever generated in CI or locally; never commit it.
 winlator/signing/
@@ -30,7 +30,7 @@ __pycache__/
 *.pyc
 .DS_Store
 
-# Native Unity route: Unity's binaries are extracted by tools/unity/prepare_unity.sh, never committed.
+# Native Unity: Unity's binaries are extracted by tools/unity/prepare_unity.sh, never committed.
 unity-native/prepared*/
 unity-native/.work/
 *.pkg

@@ -1,8 +1,11 @@
 package com.elindroid.runtime;
 
 import android.content.Context;
+import android.system.ErrnoException;
+import android.system.Os;
 
-import com.winlator.core.FileUtils;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -10,36 +13,45 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * The Vulkan driver is not part of the APK. The user imports an AdrenoTools Turnip package
- * (a zip containing meta.json and a bionic ARM64 Vulkan driver .so, e.g. libvulkan_freedreno.so).
- * It is extracted into rootfs/driver/current/ and loaded by the bionic Vulkan wrapper
- * (libvulkan_wrapper.so + libadrenotools.so) via ADRENOTOOLS_* environment variables.
+ * Manages optional user-imported AdrenoTools Turnip Vulkan driver packages.
+ *
+ * No Vulkan driver is bundled in the APK. When the user imports a zip containing meta.json and
+ * an ARM64 Android Vulkan driver .so (e.g. libvulkan_freedreno.so), it is validated, stored under
+ * files/driver/turnip.zip, and extracted to files/driver/current/ for NativeLaunch / vkshim.
  */
 public final class DriverManager {
     public static final String DEFAULT_LIB_NAME = "libvulkan_freedreno.so";
+    private static final String BASE_DIR = "driver";
     private static final String STORED = "driver/turnip.zip";
-    private static final String EXTRACT_REL = "driver/current";
-    private static final String META_REL = ".elindroid/driver-installed";
-    private static final String DRIVER_LIB_REL = ".elindroid/driver-lib";
+    private static final String EXTRACT_REL = "current";
+    private static final String META_FILE = "driver-installed";
+    private static final String DRIVER_LIB_FILE = "driver-lib";
+    private static final String DRIVER_NOTE_FILE = "driver-note";
 
     private DriverManager() {}
+
+    private static File baseDir(Context context) {
+        return new File(context.getFilesDir(), BASE_DIR);
+    }
 
     public static File storedZip(Context context) {
         return new File(context.getFilesDir(), STORED);
     }
 
     public static File driverDir(Context context) {
-        return new File(ElinRuntime.rootDir(context), EXTRACT_REL);
+        return new File(baseDir(context), EXTRACT_REL);
     }
 
     public static String driverLibraryName(Context context) {
-        File f = new File(ElinRuntime.rootDir(context), DRIVER_LIB_REL);
+        File f = new File(baseDir(context), DRIVER_LIB_FILE);
         if (f.isFile()) {
-            String s = FileUtils.readString(f);
+            String s = readString(f);
             if (s != null && !s.trim().isEmpty()) return s.trim();
         }
         File zip = storedZip(context);
@@ -49,8 +61,7 @@ public final class DriverManager {
                 if (meta != null && meta.libraryName != null && !meta.libraryName.isEmpty()) {
                     return meta.libraryName;
                 }
-            }
-            catch (IOException ignored) {}
+            } catch (IOException ignored) {}
         }
         return DEFAULT_LIB_NAME;
     }
@@ -64,7 +75,7 @@ public final class DriverManager {
         if (!zip.isFile()) {
             File metaFile = new File(driverDir(context), "meta.json");
             if (metaFile.isFile()) {
-                Meta meta = parseMeta(FileUtils.readString(metaFile));
+                Meta meta = parseMeta(readString(metaFile));
                 return meta == null ? "bundled" : meta.driverVersion + " (" + meta.name + ")";
             }
             return "none";
@@ -72,32 +83,28 @@ public final class DriverManager {
         try {
             Meta meta = readMeta(zip);
             return meta == null ? "imported" : meta.driverVersion + " (" + meta.name + ")";
-        }
-        catch (Exception e) {
+        } catch (Exception e) {
             return "imported";
         }
     }
 
     /** Validates and stores a user-picked driver package. Throws with a readable reason. */
     public static void importZip(Context context, InputStream in) throws IOException {
-        File tmp = new File(context.getFilesDir(), "driver/import.tmp");
-        tmp.getParentFile().mkdirs();
+        File dir = baseDir(context);
+        dir.mkdirs();
+        File tmp = new File(dir, "import.tmp");
         try (FileOutputStream fo = new FileOutputStream(tmp)) {
-            if (!com.winlator.core.StreamUtils.copy(in, fo)) throw new IOException("could not read the selected file");
+            copyStream(in, fo);
         }
         try {
             Meta meta = validate(tmp);
             File dst = storedZip(context);
             if (dst.exists()) dst.delete();
             if (!tmp.renameTo(dst)) throw new IOException("cannot store the driver");
-            File metaDir = new File(ElinRuntime.rootDir(context), ".elindroid");
-            metaDir.mkdirs();
-            new File(metaDir, "driver-installed").delete();
-            new File(metaDir, "driver-lib").delete();
-            FileUtils.writeString(new File(metaDir, "driver-note"),
-                (meta == null ? "" : meta.driverVersion + "\n"));
-        }
-        finally {
+            new File(dir, META_FILE).delete();
+            new File(dir, DRIVER_LIB_FILE).delete();
+            writeString(new File(dir, DRIVER_NOTE_FILE), (meta == null ? "" : meta.driverVersion + "\n"));
+        } finally {
             tmp.delete();
         }
     }
@@ -109,14 +116,13 @@ public final class DriverManager {
     private static Meta parseMeta(String json) {
         if (json == null || json.isEmpty()) return null;
         try {
-            org.json.JSONObject o = new org.json.JSONObject(json);
+            JSONObject o = new JSONObject(json);
             Meta m = new Meta();
             m.name = o.optString("name", "");
             m.driverVersion = o.optString("driverVersion", "");
             m.libraryName = o.optString("libraryName", DEFAULT_LIB_NAME);
             return m;
-        }
-        catch (org.json.JSONException ex) {
+        } catch (JSONException ex) {
             return null;
         }
     }
@@ -146,7 +152,9 @@ public final class DriverManager {
             while ((e = z.getNextEntry()) != null) {
                 String name = e.getName();
                 if (name.startsWith("._")) continue;
-                if (name.contains("..") || name.startsWith("/")) throw new IOException("bad path in zip: " + name);
+                if (name.contains("..") || name.startsWith("/")) {
+                    throw new IOException("bad path in zip: " + name);
+                }
                 if (name.equals("meta.json")) {
                     ByteArrayOutputStream bo = new ByteArrayOutputStream();
                     byte[] buf = new byte[8192];
@@ -154,8 +162,7 @@ public final class DriverManager {
                     while ((n = z.read(buf)) > 0) bo.write(buf, 0, n);
                     meta = parseMeta(bo.toString("UTF-8"));
                     if (meta == null) throw new IOException("meta.json is not valid JSON");
-                }
-                else if (name.endsWith(".so")) {
+                } else if (name.endsWith(".so")) {
                     byte[] head = new byte[20];
                     int n = z.read(head);
                     if (n == 20) elfHead = head;
@@ -173,17 +180,16 @@ public final class DriverManager {
         return meta;
     }
 
-    /** Extracts the full AdrenoTools driver package into rootfs/driver/current/ for libadrenotools. */
+    /** Extracts the imported AdrenoTools driver package into files/driver/current/. */
     public static void install(Context context) throws IOException {
         File zip = storedZip(context);
         if (!zip.isFile()) {
             if (isInstalled(context)) return;
             throw new IOException("no Adreno driver imported");
         }
-        File root = ElinRuntime.rootDir(context);
-        // Check if this is an imported or bundled driver package.
+        File dir = baseDir(context);
         File targetDir = driverDir(context);
-        FileUtils.delete(targetDir);
+        deleteRecursive(targetDir);
         if (!targetDir.mkdirs() && !targetDir.isDirectory()) {
             throw new IOException("cannot create driver directory");
         }
@@ -212,7 +218,7 @@ public final class DriverManager {
                     int n;
                     while ((n = z.read(buf)) > 0) fo.write(buf, 0, n);
                 }
-                if (name.endsWith(".so")) FileUtils.chmod(out, 0755);
+                if (name.endsWith(".so")) chmod(out, 0755);
                 if (name.equals(libName)) sawLib = true;
             }
         }
@@ -221,17 +227,56 @@ public final class DriverManager {
             throw new IOException("driver package lacks meta.json");
         }
 
-        File metaDir = new File(root, ".elindroid");
-        metaDir.mkdirs();
-        FileUtils.writeString(new File(metaDir, "driver-lib"), libName + "\n");
-        FileUtils.writeString(new File(root, META_REL), (meta == null ? "" : meta.driverVersion) + "\n");
+        dir.mkdirs();
+        writeString(new File(dir, DRIVER_LIB_FILE), libName + "\n");
+        writeString(new File(dir, META_FILE), (meta == null ? "" : meta.driverVersion) + "\n");
     }
 
     public static boolean isInstalled(Context context) {
-        File root = ElinRuntime.rootDir(context);
+        File dir = baseDir(context);
         String libName = driverLibraryName(context);
-        return new File(root, META_REL).isFile()
+        return new File(dir, META_FILE).isFile()
             && new File(driverDir(context), "meta.json").isFile()
             && new File(driverDir(context), libName).isFile();
+    }
+
+    private static void copyStream(InputStream in, OutputStream out) throws IOException {
+        byte[] buf = new byte[1 << 16];
+        int n;
+        while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+        out.flush();
+    }
+
+    private static String readString(File file) {
+        try (InputStream in = new FileInputStream(file)) {
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            copyStream(in, bo);
+            return bo.toString("UTF-8");
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static void writeString(File file, String data) throws IOException {
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(data.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static void deleteRecursive(File target) {
+        if (target == null || !target.exists()) return;
+        if (target.isDirectory()) {
+            File[] kids = target.listFiles();
+            if (kids != null) {
+                for (File k : kids) deleteRecursive(k);
+            }
+        }
+        target.delete();
+    }
+
+    private static void chmod(File file, int mode) {
+        try {
+            Os.chmod(file.getAbsolutePath(), mode);
+        } catch (ErrnoException ignored) {}
     }
 }

@@ -1,14 +1,13 @@
 name: Native APK (Unity player)
 
-# Stage 2 of the native Unity route (see native-port.md): builds the ElinDroid APK that carries the
-# GPL-3.0 unity-native module (Unity 2021.3.45f2 Android player + il2mono + vkshim) and the native
-# launch button. Runs the Stage 1 prepare inside the same job, so no artifact juggling is needed.
-#
-# Only on the native-unity branch: pushing to main triggers the Wine APK build.
+# Builds the ElinDroid APK carrying the native Unity 2021.3.45f2 ARM64 player (unity-native/),
+# il2mono, vkshim, FastNoiseSIMD_CLib, and the in-app D3D11->Vulkan shader converter (libelinshader.so).
 
 on:
   push:
-    branches: [native-unity]
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -35,7 +34,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: platforms;android-35 build-tools;34.0.0 ndk;24.0.8215888 ndk;27.0.12077973 cmake;3.22.1
+          packages: platforms;android-35 build-tools;34.0.0 ndk;27.0.12077973 cmake;3.22.1
 
       - name: Install tools
         run: |

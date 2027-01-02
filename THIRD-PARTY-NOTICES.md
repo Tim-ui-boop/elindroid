@@ -7,9 +7,7 @@ you need your own copy of the game. Elin is a trademark of its respective owner.
 
 | Path | Origin | Licence |
 |---|---|---|
-| `winlator/app/src/main/java/com/winlator/{alsaserver,core,inputcontrols,math,renderer,sysvshm,widget,winhandler,xconnector,xenvironment,xserver}/`, `winlator/app/src/main/cpp/`, `winlator/gradle*`, `winlator/LICENSE` | Winlator 11.2 (https://github.com/brunodev85/winlator-app, commit `3981d86e`) as modified by D2Android 1.6.2 (https://github.com/N1v0k/D2Android-Releases) | GNU LGPL 2.1 (`winlator/LICENSE`) |
-| `winlator/app/src/main/java/com/winlator/d2/` (small helper shims kept so the LGPL core compiles unchanged), `tools/blocks.sh`, `tools/binpatch.py`, `tools/patches/` | D2Android 1.6.2 (`source/tools`, `source/LICENSE`), modified | MIT (`LICENSE`), Copyright (c) 2026 The D2Android authors |
-| `winlator/app/src/main/java/com/elindroid/` (excluding `NativeLaunch.java`), `winlator/app/build.gradle`, manifest, resources, `tools/build-runtime.{sh,py}` | ElinDroid | MIT (`LICENSE`) |
+| `winlator/app/src/main/java/com/elindroid/` (excluding `NativeLaunch.java`), `winlator/app/build.gradle`, manifest, resources | ElinDroid | MIT (`LICENSE`) |
 | `tools/unity/`, `unity-native/` (except bundled components listed below), `winlator/app/src/main/java/com/elindroid/runtime/NativeLaunch.java` | Ported from StormDroid (https://github.com/udarmolota/StormDroid), Copyright (c) 2026 udarmolota, modified for ElinDroid | GNU GPL-3.0 (`LICENSE-native`) |
 | `unity-native/src/main/java/com/elindroid/nativeunity/Native{ControlsEditor,ControlsOverlay,ControlsProfile,InputBinding,TouchOverlay}.java` | ElinDroid original work (virtual controls & input bridge for `unity-native/`) | GNU GPL-3.0 (`LICENSE-native`) |
 | `unity-native/src/main/cpp/fastnoise/FastNoiseSIMD*` | FastNoiseSIMD 0.7.0 (https://github.com/Auburn/FastNoiseSIMD), Copyright (c) 2017 Jordan Peck, modified (`FN_ALIGNED_SETS` disabled for unaligned managed arrays) | MIT |
@@ -19,13 +17,11 @@ you need your own copy of the game. Elin is a trademark of its respective owner.
 | `unity-native/src/main/cpp/shaderconv/third_party/smolv/` | smol-v (https://github.com/aras-p/smol-v), Copyright (c) 2016-2024 Aras Pranckevicius | MIT / Unlicense |
 | `unity-native/src/main/cpp/fastnoise/FastNoiseSIMD_CLib.cpp` | ElinDroid C ABI wrapper matching the 32 exports of `FastNoiseSIMD_CLib.dll` | MIT (`LICENSE`) |
 
-Files taken from Winlator carry the marker "Modified by D2Android" on their first line; their
-licence remains LGPL 2.1. The MIT licence covers D2Android's and ElinDroid's own Wine-route code
-(and the FastNoiseSIMD wrapper) only. The native Unity route (`tools/unity/`, `unity-native/`,
-`NativeLaunch.java`) is GPL-3.0 and carries the same GPL-3.0 section 7 additional permission
-StormDroid uses for linking the Unity runtime (see `LICENSE-native` and the notice below).
+The native Unity engine (`tools/unity/`, `unity-native/`, `NativeLaunch.java`) is GPL-3.0 and
+carries the same GPL-3.0 section 7 additional permission StormDroid uses for linking the Unity
+runtime (see `LICENSE-native` and the notice below).
 
-## Native Unity route (GPL-3.0)
+## Native Unity engine (GPL-3.0)
 
 `tools/unity/`, `NativeLaunch.java`, and the `unity-native/` module derive from StormDroid
 (https://github.com/udarmolota/StormDroid), Copyright (c) 2026 udarmolota, licensed GNU GPL-3.0.
@@ -56,8 +52,6 @@ Bundled inside `unity-native/` (committed):
 
 Each is fetched from its original upstream location (and verified by SHA-256 where applicable).
 
-### Native Unity build (`native-apk.yml`, `native-prepare.yml` — `native-unity` branch)
-
 | Component | Version | Source | Licence |
 |---|---|---|---|
 | Unity Android Support package (`UnitySetup-Android-Support-for-Editor-2021.3.45f2.pkg`) | 2021.3.45f2 | https://download.unity3d.com/download_unity/88f88f591b2e/MacEditorTargetInstaller/UnitySetup-Android-Support-for-Editor-2021.3.45f2.pkg | Proprietary (Unity Technologies; extracted locally at build time, never committed) |
@@ -65,27 +59,14 @@ Each is fetched from its original upstream location (and verified by SHA-256 whe
 | AndroidX Games Frame Pacing (`androidx.games:games-frame-pacing`) | 1.10.0 | Google Maven | Apache 2.0 |
 | AdrenoTools Vulkan driver (optional, user-supplied) | user-supplied zip | see `driver/README.md` | MIT (Mesa Turnip) or vendor licence |
 
-### Legacy Wine compatibility build (`build-apk.yml` — `main` branch)
-
-| Component | Version | Source | Licence |
-|---|---|---|---|
-| Bionic rootfs (`imagefs_bionic.txz`, trimmed) | GameNative imagefs | https://downloads.gamenative.app/imagefs_bionic.txz | Various (Termux/bionic packages) |
-| Proton-Wine (`arm64ec`, bionic) | 11.0-3 (`proton-11.0-3-20261226`) | https://github.com/GameNative/proton-wine | LGPL 2.1+ (Wine/Proton) |
-| FEXCore (`arm64ec` emulator DLLs) | 2612 | https://github.com/Arihany/WinlatorWCPHub (upstream: https://github.com/FEX-Emu/FEX) | MIT |
-| DXVK (`arm64ec`, gplasync) | 2.7.1-1 | https://github.com/Arihany/WinlatorWCPHub (upstream: https://github.com/doitsujin/dxvk, patch: Ph42oN) | Zlib / libpng |
-| DXVK Sarek (`arm64ec`, async, 1.x fallback) | 1.11.0 | https://github.com/Arihany/WinlatorWCPHub (upstream: https://github.com/pythonlover02/DXVK-Sarek) | Zlib / libpng |
-| GameNative Audio (`gamenative-audio-guest.tzst`) | rev `6ae3e6a7` | https://github.com/GameNative/gamenative-audio (via GameNative assets) | LGPL 2.1+ |
-| Bionic Vulkan wrapper & AdrenoTools hooks | 20261227.1 | https://downloads.gamenative.app/graphics_driver/wrapper-gamenative-20261227.1.tzst (upstream: libadrenotools / bionic-vulkan-wrapper) | MIT / BSD-style |
-| Turnip (Mesa Vulkan for Adreno) | user-supplied AdrenoTools zip | see `driver/README.md` | MIT (Mesa) |
-
 ## Android libraries
 
-AndroidX (AppCompat, Preference, Games Frame Pacing), Material Components (Apache 2.0), Apache
-Commons Compress (Apache 2.0), XZ for Java (Public Domain / 0BSD).
+AndroidX (AppCompat, Activity Compose, Lifecycle, Games Frame Pacing), Jetpack Compose / Material 3
+(Apache 2.0), Kotlinx Coroutines (Apache 2.0).
 
 ## Redistribution
 
-Because the `native-unity` APK combines GPL-3.0 code (`unity-native/`, `tools/unity/`,
-`NativeLaunch.java`) with LGPL 2.1 Winlator components, binary releases on `native-unity` are
-governed by GPL-3.0 (with the section 7 Unity-linking permission above). Every binary release is
-accompanied by the corresponding source (this repository at the release tag) and this notice.
+Because the ElinDroid APK combines GPL-3.0 code (`unity-native/`, `tools/unity/`,
+`NativeLaunch.java`) with ElinDroid's MIT launcher code, binary releases are governed by GPL-3.0
+(with the section 7 Unity-linking permission above). Every binary release is accompanied by the
+corresponding source (this repository at the release tag) and this notice.

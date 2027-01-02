@@ -1,17 +1,13 @@
-# Adreno driver (Turnip)
+# Adreno driver (Turnip) — Optional
 
-ElinDroid ships **without** a Vulkan driver and does not redistribute one. On first start the
-launcher asks for a **Turnip driver package** for your Adreno chipset: a zip containing
-`libvulkan_freedreno.so` and `meta.json` (the format the Turnip driver-updater apps export).
+ElinDroid ships **without** a Vulkan driver and does not redistribute one. By default it uses the
+phone's built-in Vulkan driver (`System Adreno`).
 
-The launcher checks that the library is an ARM64 Android build, stores the zip in its private
-folder, and installs it into the runtime. To change driver, tap *Choose graphics driver* again.
+If you want to test an alternative **Turnip driver package** for your Adreno chipset, choose
+*Custom Turnip* in Settings and import a zip containing `libvulkan_freedreno.so` and `meta.json`.
+The launcher validates that the library is an ARM64 Android ELF binary, stores it in private app
+storage, and passes it to `vkshim` via `ELINDROID_VULKAN_DRIVER`.
 
-`turnip.zip.sha256` records the package this project was first tested with
+`turnip.zip.sha256` records the checksum of the package originally used for testing
 (Mesa 27.0.0-devel for Adreno 710/720/722 by vauzi) so a copy can be verified with
 `sha256sum -c driver/turnip.zip.sha256`.
-
-## Building a driver into the runtime instead (optional)
-
-Set `ELIN_TURNIP_ZIP=/path/to/turnip.zip` before running `tools/build-runtime.sh`. The
-resulting `runtime.txz` then already contains the driver and the launcher skips the import.

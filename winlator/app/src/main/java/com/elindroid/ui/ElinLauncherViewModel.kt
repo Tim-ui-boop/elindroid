@@ -11,7 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.elindroid.nativeunity.NativeShaderConverter
 import com.elindroid.runtime.DriverManager
-import com.elindroid.runtime.ElinRuntime
+import com.elindroid.runtime.ElinConfig
 import com.elindroid.runtime.NativeLaunch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,7 +34,6 @@ data class LauncherUiState(
     val gameVersion: String? = null,
     val hasVulkanShaders: Boolean = false,
     val nativeSupported: Boolean = false,
-    val hasWineRuntime: Boolean = false,
     val dataCacheMb: Long = 0L,
     val hasImportedDriver: Boolean = false,
     val driverLabel: String = "none",
@@ -50,20 +49,12 @@ data class LauncherUiState(
     val letterbox169: Boolean = false,
     val textureMipmapLimit: Int = 0,             // 0, 1, 2
     val fpsCap: Int = 60,                        // 30, 45, 60, 120
-    val useSwappy: Boolean = true,               // UNWIRED: swappy_switch.cpp not built in unity-native
     val gfxDirect: Boolean = false,
     val vulkanDriverMode: String = "system",     // "system", "custom"
     val bcConvertMode: String = "auto",          // "auto", "on", "off"
     val overlayVisible: Boolean = true,
     val bepInExEnabled: Boolean = false,         // Experimental / partial wiring
     val diagLogging: Boolean = false,
-    // Legacy Wine-only settings (displayed read-only / warned, never silently applied to Native)
-    val wineGfxDirect: Boolean = false,
-    val wineGameNativeAudio: Boolean = true,
-    val wineDxvkSarek: Boolean = false,
-    val wineTuDebugSafe: Boolean = true,
-    val wineAudioDebug: Boolean = true,
-    val wineResolutionMode: String = "auto",
 ) {
     val readinessTone: ReadinessTone
         get() = when {
@@ -150,7 +141,7 @@ class ElinLauncherViewModel(app: Application) : AndroidViewModel(app) {
             val ctx = appContext()
             val p = prefs()
             val cp = controlsPrefs()
-            val game = ElinRuntime.gameDir(ctx)
+            val game = ElinConfig.gameDir(ctx)
             val hasPerm = checkStoragePermission()
             val version = NativeLaunch.readGameVersion(game)
             val hasVkShaders = if (NativeShaderConverter.isAvailable()) {
@@ -163,7 +154,6 @@ class ElinLauncherViewModel(app: Application) : AndroidViewModel(app) {
             val hasDriver = DriverManager.hasDriver(ctx)
             val driverLabel = if (hasDriver) DriverManager.driverLabel(ctx) else "none"
             val nativeOk = NativeLaunch.isSupported(ctx)
-            val wineOk = NativeLaunch.hasWineRuntime(ctx)
             val cacheMb = NativeLaunch.dataCacheSizeMb(ctx)
 
             _state.update { cur ->
@@ -174,7 +164,6 @@ class ElinLauncherViewModel(app: Application) : AndroidViewModel(app) {
                     gameVersion = version,
                     hasVulkanShaders = hasVkShaders,
                     nativeSupported = nativeOk,
-                    hasWineRuntime = wineOk,
                     dataCacheMb = cacheMb,
                     hasImportedDriver = hasDriver,
                     driverLabel = driverLabel,
@@ -185,19 +174,12 @@ class ElinLauncherViewModel(app: Application) : AndroidViewModel(app) {
                     letterbox169 = p.getBoolean(NativeLaunch.KEY_NATIVE_LETTERBOX, false),
                     textureMipmapLimit = p.getInt(NativeLaunch.KEY_NATIVE_MIPMAP_LIMIT, 0),
                     fpsCap = p.getInt(NativeLaunch.KEY_NATIVE_FPS_CAP, 60),
-                    useSwappy = p.getBoolean(NativeLaunch.KEY_NATIVE_USE_SWAPPY, true),
                     gfxDirect = p.getBoolean(NativeLaunch.KEY_NATIVE_GFX_DIRECT, false),
                     vulkanDriverMode = p.getString(NativeLaunch.KEY_NATIVE_VULKAN_DRIVER_MODE, "system") ?: "system",
                     bcConvertMode = p.getString(NativeLaunch.KEY_NATIVE_BC_CONVERT, "auto") ?: "auto",
                     overlayVisible = cp.getBoolean(NativeLaunch.KEY_OVERLAY_VISIBLE, true),
                     bepInExEnabled = p.getBoolean(NativeLaunch.KEY_NATIVE_BEPINEX, false),
                     diagLogging = p.getBoolean(NativeLaunch.KEY_NATIVE_DIAG, false),
-                    wineGfxDirect = ElinRuntime.isGfxDirect(ctx),
-                    wineGameNativeAudio = ElinRuntime.useGameNativeAudio(ctx),
-                    wineDxvkSarek = ElinRuntime.useDxvkSarek(ctx),
-                    wineTuDebugSafe = ElinRuntime.useTuDebugSafe(ctx),
-                    wineAudioDebug = ElinRuntime.isWineAudioDebug(ctx),
-                    wineResolutionMode = ElinRuntime.resolutionMode(ctx),
                 )
             }
         }
@@ -206,9 +188,9 @@ class ElinLauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun acceptFolder(dir: File) {
         viewModelScope.launch(Dispatchers.IO) {
             var chosen = dir
-            if (!File(chosen, ElinRuntime.GAME_EXE).isFile) {
+            if (!File(chosen, ElinConfig.GAME_EXE).isFile) {
                 val children = chosen.listFiles()
-                val found = children?.firstOrNull { File(it, ElinRuntime.GAME_EXE).isFile }
+                val found = children?.firstOrNull { File(it, ElinConfig.GAME_EXE).isFile }
                 if (found == null) {
                     _state.update {
                         it.copy(errorText = "Elin.exe not found in that folder.")
@@ -217,7 +199,7 @@ class ElinLauncherViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 chosen = found
             }
-            ElinRuntime.setGameDir(appContext(), chosen)
+            ElinConfig.setGameDir(appContext(), chosen)
             _state.update { it.copy(errorText = null, toastText = "Game folder set: ${chosen.name}") }
             refresh()
         }
@@ -270,11 +252,6 @@ class ElinLauncherViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(fpsCap = cap) }
     }
 
-    fun setUseSwappy(enabled: Boolean) {
-        prefs().edit().putBoolean(NativeLaunch.KEY_NATIVE_USE_SWAPPY, enabled).apply()
-        _state.update { it.copy(useSwappy = enabled) }
-    }
-
     fun setGfxDirect(enabled: Boolean) {
         prefs().edit().putBoolean(NativeLaunch.KEY_NATIVE_GFX_DIRECT, enabled).apply()
         _state.update { it.copy(gfxDirect = enabled) }
@@ -311,7 +288,7 @@ class ElinLauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun convertShaders() {
         if (_state.value.isBusy) return
         val ctx = appContext()
-        val game = ElinRuntime.gameDir(ctx)
+        val game = ElinConfig.gameDir(ctx)
         if (game == null) {
             _state.update { it.copy(errorText = "Choose a valid Elin folder first.") }
             return
@@ -379,7 +356,7 @@ class ElinLauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun launchNative(onReady: LaunchReadyCallback) {
         if (_state.value.isBusy) return
         val ctx = appContext()
-        val game = ElinRuntime.gameDir(ctx)
+        val game = ElinConfig.gameDir(ctx)
         if (game == null || !NativeLaunch.isSupported(ctx)) {
             _state.update { it.copy(errorText = "Choose a valid Elin folder first.") }
             return

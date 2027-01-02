@@ -20,7 +20,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
- * GameNative/Winlator-style customizable on-screen virtual controller overlay for ElinDroid Native.
+ * Customizable on-screen virtual controller overlay for ElinDroid Native.
  *
  * Play mode:
  *   - Multi-touch simultaneous buttons, sticky toggle keys (Shift/Ctrl/Alt/etc.), mouse buttons,

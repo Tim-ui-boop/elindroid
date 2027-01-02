@@ -1,4 +1,4 @@
-// ElinDroid build configuration (based on D2Android / Winlator, MIT / LGPL 2.1).
+// ElinDroid Gradle build configuration.
 buildscript {
     repositories {
         mavenCentral()

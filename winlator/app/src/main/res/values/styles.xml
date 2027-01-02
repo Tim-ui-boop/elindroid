@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ElinDroid, based on Winlator (LGPL 2.1). -->
+<!-- ElinDroid theme resources. -->
 <resources>
     <style name="AppThemeBase" parent="@style/Theme.AppCompat.DayNight.NoActionBar">
-        <item name="colorPrimary">#5B8C5A</item>
-        <item name="colorPrimaryDark">#3E6B3D</item>
-        <item name="colorAccent">#8FBF8E</item>
+        <item name="colorPrimary">#8EA8C0</item>
+        <item name="colorPrimaryDark">#1B2436</item>
+        <item name="colorAccent">#B8CADC</item>
     </style>
 
     <style name="AppThemeDark" parent="@style/AppThemeBase">

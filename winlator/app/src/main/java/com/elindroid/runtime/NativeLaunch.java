@@ -36,7 +36,7 @@ import java.util.zip.ZipOutputStream;
 public final class NativeLaunch {
     private static final String TAG = "ElinDroid/NativeLaunch";
     private static final String ACTIVITY = "com.elindroid.nativeunity.NativeUnityActivity";
-    /** Intent extras read by NativeUnityActivity (keep in sync with unity-native/). */
+        /** Intent extras read by NativeUnityActivity (keep in sync with unity-native/). */
     public static final String EXTRA_DATA_ARCHIVE = "elindroid.dataArchive";
     public static final String EXTRA_ENV = "elindroid.env";
     public static final String EXTRA_OVERLAY = "elindroid.overlay";
@@ -154,7 +154,7 @@ public final class NativeLaunch {
             File preloader = findBepInExPreloader(gameDir);
             if (preloader != null) {
                 env.add("ELINDROID_BEPINEX_PRELOADER=" + preloader.getAbsolutePath());
-                env.add("DOORSTOP_PROCESS_PATH=" + new File(gameDir, ElinRuntime.GAME_EXE).getAbsolutePath());
+                env.add("DOORSTOP_PROCESS_PATH=" + new File(gameDir, ElinConfig.GAME_EXE).getAbsolutePath());
                 Log.i(TAG, "BepInEx preloader enabled: " + preloader);
             } else {
                 Log.w(TAG, "BepInEx enabled but no Doorstop preloader DLL found under " + gameDir);
@@ -188,7 +188,7 @@ public final class NativeLaunch {
                 if (!args.isEmpty()) unityArgs.append(' ').append(args);
             }
         }
-        // Pass our Winlator-style touch-to-mouse overlay so Elin's legacy mouse UI is clickable.
+        // Pass our virtual touch-to-mouse overlay so Elin's legacy mouse UI is clickable.
         intent.putExtra(EXTRA_OVERLAY, "com.elindroid.nativeunity.NativeTouchOverlay");
         intent.putExtra("unity", unityArgs.toString());
         Log.i(TAG, "Unity arguments: " + unityArgs);
@@ -278,11 +278,6 @@ public final class NativeLaunch {
             }
         } catch (Exception ignored) {}
         return false;
-    }
-
-    /** True when the Wine runtime is bundled inside this APK (false on native-only CI builds). */
-    public static boolean hasWineRuntime(Context context) {
-        return ElinRuntime.bundledVersion(context) != null;
     }
 
     /** Resets all native launcher preferences to recommended defaults. */

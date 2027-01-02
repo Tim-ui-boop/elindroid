@@ -318,32 +318,6 @@ fun SettingsScreen(
                 }
             }
         }
-
-        // Card 5: Legacy Wine options (only shown when the Wine runtime is actually bundled).
-        if (state.hasWineRuntime) {
-            GlassCard(borderColor = ElinColors.Warning.copy(alpha = 0.55f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SectionHeader("LEGACY WINE-ONLY OPTIONS")
-                    StatusChip(label = "Not used in Native", tone = ChipTone.WARNING)
-                }
-
-                WarningBanner(
-                    text = "These options belong only to the legacy Wine/Proton fallback and do not affect Native Unity.",
-                    isError = false,
-                )
-
-                WineOnlyItem("Direct AAudio (gamenative-audio)", if (state.wineGameNativeAudio) "On" else "Off")
-                WineOnlyItem("DXVK 1.x Compatibility (Sarek 1.11)", if (state.wineDxvkSarek) "On" else "Off")
-                WineOnlyItem("Turnip Safe Mode (TU_DEBUG)", if (state.wineTuDebugSafe) "On" else "Off")
-                WineOnlyItem("Verbose Wine Audio Log (+mmdevapi, +alsa)", if (state.wineAudioDebug) "On" else "Off")
-                WineOnlyItem("Wine Single-Thread Rendering", if (state.wineGfxDirect) "On" else "Off")
-                WineOnlyItem("Wine Display Resolution", state.wineResolutionMode)
-            }
-        }
     }
 }
 
@@ -430,31 +404,11 @@ private fun SwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
+                checkedThumbColor = Color(0xFF0E141E),
                 checkedTrackColor = ElinColors.Accent,
                 uncheckedThumbColor = ElinColors.Muted,
                 uncheckedTrackColor = ElinColors.SurfaceVariant,
             ),
         )
-    }
-}
-
-@Composable
-private fun WineOnlyItem(name: String, savedValue: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = name,
-            fontSize = 12.sp,
-            color = ElinColors.Muted,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(8.dp))
-        StatusChip(label = "Wine · $savedValue", tone = ChipTone.NEUTRAL)
     }
 }

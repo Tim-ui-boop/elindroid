@@ -10,6 +10,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 
+import android.view.WindowManager;
+
 import androidx.activity.ComponentActivity;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -17,9 +19,7 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.lifecycle.ViewModelProvider;
 
-import com.elindroid.runtime.ElinRuntime;
-import com.winlator.core.AppUtils;
-import com.winlator.core.FileUtils;
+import com.elindroid.runtime.ElinConfig;
 
 import java.io.File;
 import java.io.InputStream;
@@ -46,10 +46,10 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        AppUtils.keepScreenOn(this);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            getWindow().setStatusBarColor(Color.parseColor("#131813"));
-            getWindow().setNavigationBarColor(Color.parseColor("#131813"));
+            getWindow().setStatusBarColor(Color.parseColor("#0E141E"));
+            getWindow().setNavigationBarColor(Color.parseColor("#101722"));
         }
 
         viewModel = new ViewModelProvider(this).get(ElinLauncherViewModel.class);
@@ -114,7 +114,7 @@ public class MainActivity extends ComponentActivity {
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
                 "Elin"
             );
-            if (new File(guess, ElinRuntime.GAME_EXE).isFile()) {
+            if (new File(guess, ElinConfig.GAME_EXE).isFile()) {
                 viewModel.acceptFolder(guess);
             } else {
                 viewModel.setStatusError(
@@ -171,12 +171,25 @@ public class MainActivity extends ComponentActivity {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             );
         } catch (Exception ignored) {}
-        String path = FileUtils.getFilePathFromUri(uri);
+        String path = getFilePathFromUri(uri);
         if (path == null) {
             viewModel.setStatusError("Please pick a folder on internal storage (not an SD card).");
             return;
         }
         viewModel.acceptFolder(new File(path));
+    }
+
+    private static String getFilePathFromUri(Uri uri) {
+        if ("com.android.externalstorage.documents".equals(uri.getAuthority())) {
+            String segment = uri.getLastPathSegment();
+            if (segment != null) {
+                String[] parts = segment.split(":", 2);
+                if (parts.length == 2 && "primary".equalsIgnoreCase(parts[0])) {
+                    return Environment.getExternalStorageDirectory() + "/" + parts[1];
+                }
+            }
+        }
+        return null;
     }
 
     @Override

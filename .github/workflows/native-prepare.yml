@@ -1,15 +1,10 @@
 name: Native prepare (Unity 2021.3.45f2)
 
-# Stage 1 of the native Unity route (see native-port.md): downloads Unity 2021.3.45f2's Android
-# Support package and Linux editor, runs tools/unity/prepare_unity.sh, verifies libunity.so's
-# SHA-256 and uploads the prepared player set as an artifact.
-#
-# Runs only on the native-unity branch (workflow_dispatch is not available until the workflow is
-# on the default branch; pushing to main triggers the Wine APK build, so this stays off main).
+# Downloads Unity 2021.3.45f2's Android Support package and Linux editor, runs
+# tools/unity/prepare_unity.sh, verifies libunity.so's SHA-256 and uploads the prepared player set
+# as an artifact. Manual trigger only now that native-apk.yml builds directly on main.
 
 on:
-  push:
-    branches: [native-unity]
   workflow_dispatch:
 
 permissions:

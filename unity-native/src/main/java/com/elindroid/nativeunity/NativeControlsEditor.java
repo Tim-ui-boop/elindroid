@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * In-game floating controls menu + GameNative-style visual layout editor for ElinDroid Native.
+ * In-game floating controls menu + visual layout editor for ElinDroid Native.
  * Uses only framework android.app.AlertDialog/widgets so unity-native needs zero AppCompat dependency.
  */
 public final class NativeControlsEditor implements NativeControlsOverlay.Listener {

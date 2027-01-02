@@ -73,7 +73,7 @@ fun PlayScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Let the backdrop artwork breathe at the top of the Play hero screen.
-        Spacer(modifier = Modifier.height(68.dp))
+        Spacer(modifier = Modifier.height(112.dp))
 
         // Hero title banner anchored gently over the lower half of the backdrop.
         Row(
@@ -143,9 +143,9 @@ fun PlayScreen(
                     .height(48.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = ElinColors.Surface,
-                    contentColor = ElinColors.AccentLight,
-                ),
+                containerColor = ElinColors.Surface,
+                contentColor = ElinColors.AccentLight,
+            ),
             ) {
                 Text(if (state.isBusy) "Converting…" else "Convert Shaders to Vulkan", fontWeight = FontWeight.SemiBold)
             }
@@ -217,8 +217,8 @@ fun PlayScreen(
                 enabled = !state.isBusy && (state.gamePath == null || state.nativeSupported),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ElinColors.Accent,
-                    contentColor = Color.White,
+                    containerColor = ElinColors.Accent.copy(alpha = 0.85f),
+                    contentColor = Color(0xFF0E141E),
                     disabledContainerColor = ElinColors.SurfaceVariant,
                     disabledContentColor = ElinColors.Muted,
                 ),
@@ -315,7 +315,7 @@ fun PlayScreen(
                     checked = state.overlayVisible,
                     onCheckedChange = onToggleOverlay,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
+                        checkedThumbColor = Color(0xFF0E141E),
                         checkedTrackColor = ElinColors.Accent,
                         uncheckedThumbColor = ElinColors.Muted,
                         uncheckedTrackColor = ElinColors.SurfaceVariant,
@@ -364,14 +364,12 @@ fun PlayScreen(
             }
         }
 
-        // Quiet footer hint on native-only builds without noisy dev jargon.
-        if (!state.hasWineRuntime) {
-            Text(
-                text = "Runs natively on Android Vulkan. Settings apply on your next launch.",
-                style = MaterialTheme.typography.bodySmall,
-                color = ElinColors.Muted,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-            )
-        }
+        // Quiet footer hint without noisy dev jargon.
+        Text(
+            text = "Runs natively on Android Vulkan. Settings apply on your next launch.",
+            style = MaterialTheme.typography.bodySmall,
+            color = ElinColors.Muted,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+        )
     }
 }

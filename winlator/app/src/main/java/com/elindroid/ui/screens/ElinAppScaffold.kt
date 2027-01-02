@@ -10,13 +10,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
@@ -50,7 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.elindroid.ui.LauncherTab
 import com.elindroid.ui.LauncherUiState
 import com.elindroid.ui.theme.ElinColors
-import com.winlator.R
+import com.elindroid.app.R
 
 enum class ChipTone { NEUTRAL, ACCENT, SUCCESS, WARNING, DANGER, INFO }
 
@@ -92,15 +90,15 @@ fun ElinAppScaffold(
             .fillMaxSize()
             .background(ElinColors.Background),
     ) {
-        // Soft ambient radial glow behind the character backdrop so her silhouette blends nicely.
+        // Soft ambient moonlit radial glow behind the character backdrop so her silhouette blends nicely.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF283A28),
-                            Color(0xFF141B14),
+                            Color(0xFF23324A),
+                            Color(0xFF131B29),
                             ElinColors.Background,
                         ),
                         radius = 1200f,
@@ -116,7 +114,7 @@ fun ElinAppScaffold(
             alignment = Alignment.TopEnd,
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(if (state.currentTab == LauncherTab.PLAY) 0.56f else 0.24f),
+                .alpha(if (state.currentTab == LauncherTab.PLAY) 0.76f else 0.44f),
         )
 
         // Gentle vertical scrim so text, status badges, and cards stay legible over the artwork.
@@ -126,10 +124,10 @@ fun ElinAppScaffold(
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color(0x88101410),
-                            0.32f to Color(0x40101410),
-                            0.68f to Color(0xAA101410),
-                            1.0f to Color(0xE8101410),
+                            0.0f to Color(0x280E141E),
+                            0.35f to Color(0x180E141E),
+                            0.72f to Color(0x780E141E),
+                            1.0f to Color(0xC80E141E),
                         ),
                     ),
                 ),
@@ -138,9 +136,6 @@ fun ElinAppScaffold(
         Scaffold(
             containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
-                ElinTopBar(currentTab = state.currentTab)
-            },
             bottomBar = {
                 NavigationBar(
                     containerColor = ElinColors.SurfaceNav,
@@ -211,55 +206,6 @@ fun ElinAppScaffold(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ElinTopBar(currentTab: LauncherTab) {
-    Surface(
-        color = ElinColors.SurfaceNav,
-        tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(ElinColors.AccentDeep),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                            contentDescription = "ElinDroid icon",
-                            modifier = Modifier.size(34.dp),
-                        )
-                    }
-                    Text(
-                        text = if (currentTab == LauncherTab.PLAY) "ElinDroid" else "Settings",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                }
-                StatusChip(label = "Native Unity", tone = ChipTone.ACCENT)
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(ElinColors.Border),
-            )
         }
     }
 }

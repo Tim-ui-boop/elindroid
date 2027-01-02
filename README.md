@@ -17,9 +17,10 @@ separately inside app storage so updating Elin does not wipe them.
 > Adreno 710, Android 14). Other Elin versions, phones, and GPUs have not been tested yet — see
 > [Known Issues & Untested Areas](#known-issues--untested-areas).
 >
-> **Updates are not guaranteed.** This project is built entirely on a phone with limited time and
-> resources, so please don't expect regular updates or fixes if something breaks on your device or
-> a newer Elin release.
+> **Side project / updates are not guaranteed.** ElinDroid started as a side project to see if I
+> could port games to Android using only an Android phone, with no PC at all — coding, building,
+> and testing all done on the phone. Because of that and limited time and resources, please don't
+> expect regular updates or fixes if something breaks on your device or a newer Elin release.
 
 ## Features
 
